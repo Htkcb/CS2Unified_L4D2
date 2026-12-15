@@ -5,16 +5,22 @@
  *
  *   "CS2Unified"
  *   {
- *       "schema" "1"
- *       "version" "1.0.1"
- *       "active_preset" "cs2_matched"
- *       "presets"  { "<name>" { "<cvar>" "<value>" ... } ... }
+ *       "schema" "2"
+ *       "version" "1.0.45"
  *       "settings" { "<cvar>" "<value>" ...  "menu_chat_alias" "0" "simple_mode" "0" }
+ *       "env"      { "spread_tick_profile" "2" "adapted_hz" "64.00" ... }   // optional
  *   }
+ *
+ * 1.0.45 (docs\56 phase 2b-2): schema 1 also carried
+ *   "active_preset" "<name>"  and  "presets" { "<name>" { ... } ... }
+ * Those two keys are no longer written and no longer read. A file that still
+ * carries them loads normally -- the block is counted, logged once as
+ * CONFIG-LEGACY-PRESETS, and ignored -- because refusing an upgraded server's
+ * own file would throw away every setting in it.
  *
  * Guarantees:
  *   - Load never touches a live ConVar. It parses/validates first and only
- *     then commits preset tables, so a broken file keeps the previous tables.
+ *     then commits the settings table, so a broken file keeps the previous table.
  *   - A single invalid entry in "settings" rejects the whole persisted set
  *     (fail-closed) instead of applying a half-configured server.
  *   - Save writes a .bak of the previous file first; if ExportToFile fails the
@@ -39,18 +45,51 @@ void CS2U_ConfigPath(char[] path, int maxlen)
  * saved by an editor that adds a BOM still works. */
 bool CS2U_KvImport(KeyValues kv, const char[] path)
 {
+    bool bom;
+    bool tooLarge;
+    return CS2U_KvImportInto(kv, path, g_sConfigText, sizeof(g_sConfigText), bom, tooLarge);
+}
+
+/* Buffer-taking form, so a second config file can use the same BOM tolerance
+ * without sharing g_sConfigText.  menu.cfg needs it: ImportFromFile does not
+ * strip a BOM, and a menu.cfg re-saved as "UTF-8 with BOM" used to fail parsing
+ * (which took the auth table down with it -- see cs2u_layout.sp).
+ *
+ * tooLarge is the second half of that story: ReadFileString fills the buffer and
+ * stops without saying so, so an oversized file used to be imported as a truncated
+ * one.  A truncated cs2unified.cfg loses whichever section sits past the cut; when
+ * that was "settings" the file validated as "no settings section", which is legal,
+ * and CS2U_CommitSettings then cleared the persisted table.  Refusing up front
+ * turns a silent settings wipe into one CONFIG-TOO-LARGE line. */
+bool CS2U_KvImportInto(KeyValues kv, const char[] path, char[] buf, int bufLen,
+                       bool &bomStripped, bool &tooLarge)
+{
+    bomStripped = false;
+    tooLarge = false;
+
+    int size = FileSize(path);
+    if (size >= bufLen)
+    {
+        tooLarge = true;
+        CS2U_Log("CONFIG-TOO-LARGE path=%s size=%d cap=%d (refused, not truncated)", path, size, bufLen);
+        return false;
+    }
+
     File f = OpenFile(path, "rb");
     if (f == null)
         return false;
-    int n = ReadFileString(f, g_sConfigText, sizeof(g_sConfigText), -1);
+    int n = ReadFileString(f, buf, bufLen, -1);
     delete f;
     if (n <= 0)
         return false;
 
     int off = 0;
-    if (n >= 3 && g_sConfigText[0] == 0xEF && g_sConfigText[1] == 0xBB && g_sConfigText[2] == 0xBF)
+    if (n >= 3 && buf[0] == 0xEF && buf[1] == 0xBB && buf[2] == 0xBF)
+    {
         off = 3;
-    return kv.ImportFromString(g_sConfigText[off]);
+        bomStripped = true;
+    }
+    return kv.ImportFromString(buf[off]);
 }
 
 void CS2U_ConfigInit()
@@ -77,7 +116,7 @@ void CS2U_ConfigInit()
         BuildPath(Path_SM, dir, sizeof(dir), "configs/cs2unified");
         CreateDirectory(dir);
         char msg[256];
-        if (CS2U_ConfigWriteInternal("", false, msg, sizeof(msg)))
+        if (CS2U_ConfigWriteInternal(false, msg, sizeof(msg)))
             CS2U_Log("CONFIG-CREATED %s", path);
         else
             CS2U_Log("CONFIG-CREATE-FAILED %s", msg);
@@ -100,13 +139,12 @@ void CS2U_ConfigInit()
         }
     }
 
-    CS2U_ModesEnsureTracer();
-    CS2U_ModesEnsureFull();
-    CS2U_ModesEnsureMovementOnly();
-    CS2U_ModesEnsureCompetitive();
-    CS2U_ModesEnsureMaxspeed();
-    CS2U_ModesEnsureBmode();
-    CS2U_ModesEnsureWater();
+    /* 1.0.45 (docs\56 phase 2b-2): there is nothing to patch up here any more.
+     * The seven CS2U_ModesEnsure* calls used to fill missing keys inside PRESET
+     * tables (tracer / maxspeed / bmode / water).  Presets are gone, so the only
+     * table left is `settings`, and a key it does not carry simply keeps the
+     * default its owner package created with CreateConVar -- which is exactly the
+     * "write the shipped default" behaviour those helpers emulated. */
 
     if (g_bUConfigLoaded)
         g_sUConfigError[0] = '\0';
@@ -130,23 +168,16 @@ bool CS2U_ConfigReload(char[] msg, int msgLen)
     {
         g_bUConfigLoaded = true;
         g_sUConfigError[0] = '\0';
-        CS2U_ModesEnsureTracer();
-        CS2U_ModesEnsureFull();
-        CS2U_ModesEnsureMovementOnly();
-        CS2U_ModesEnsureCompetitive();
-        CS2U_ModesEnsureMaxspeed();
-        CS2U_ModesEnsureBmode();
-        CS2U_ModesEnsureWater();
         /* Hot reload means "make the file take effect now", not just
          * "re-read the preset list": apply the persisted settings immediately. */
         int applied = CS2U_ApplyPersistedSettings();
         if (applied > 0)
             CS2U_ReconcileMovement();
         /* The env section travels with the same file, so a hot reload must
-         * re-assert the stored tick profile too, not just the 39 settings. */
+         * re-assert the stored tick profile too, not just the 53 settings. */
         CS2U_EnvApplyStored();
-        Format(msg, msgLen, "Reloaded config: presets=%d active=%s applied=%d",
-               g_iPresetCount, g_sActivePreset[0] ? g_sActivePreset : "(none)", applied);
+        Format(msg, msgLen, "Reloaded config: settings=%d applied=%d",
+               g_iParamCount, applied);
     }
     else
     {
@@ -172,48 +203,53 @@ bool CS2U_ConfigLoad(bool initial, char[] msg, int msgLen)
     }
 
     KeyValues probe = new KeyValues("CS2Unified");
-    if (!CS2U_KvImport(probe, path))
+    bool cfgBom = false;
+    bool cfgTooLarge = false;
+    if (!CS2U_KvImportInto(probe, path, g_sConfigText, sizeof(g_sConfigText), cfgBom, cfgTooLarge))
     {
         delete probe;
-        Format(msg, msgLen, "parse failed: %s", path);
+        if (cfgTooLarge)
+            Format(msg, msgLen, "config too large for the %d-byte reader: %s", sizeof(g_sConfigText), path);
+        else
+            Format(msg, msgLen, "parse failed: %s", path);
         return false;
     }
+    if (cfgBom)
+        CS2U_Log("CONFIG-BOM path=%s (BOM stripped)", path);
 
     /* ImportFromString can succeed on a partially parsed/corrupt tree; require
-     * at least one of the two top-level sections before trusting the file. */
+     * at least one known top-level section before trusting the file.
+     *
+     * 1.0.45 (docs\56 phase 2b-2): `presets` is no longer a section we own, but it
+     * is still a section an UPGRADED file carries -- and rejecting on it would
+     * throw away every surviving setting of an existing server.  So: any of the
+     * three section names proves the tree is real, and the counts below decide
+     * what is used. */
     bool hasPresets = probe.JumpToKey("presets");
     if (hasPresets) probe.Rewind();
     bool hasSettings = probe.JumpToKey("settings");
     if (hasSettings) probe.Rewind();
-    if (!hasPresets && !hasSettings)
+    bool hasEnv = probe.JumpToKey("env");
+    if (hasEnv) probe.Rewind();
+    if (!hasPresets && !hasSettings && !hasEnv)
     {
         delete probe;
-        Format(msg, msgLen, "config rejected: no presets/settings sections (corrupt file?)");
+        Format(msg, msgLen, "config rejected: no settings/env sections (corrupt file?)");
         return false;
     }
-
-    int validPresets = 0;
-    int invalidPresets = 0;
-    int totalPresets = 0;
-    CS2U_ValidatePresets(probe, validPresets, invalidPresets, totalPresets);
-    probe.Rewind();
 
     bool settingsOk = CS2U_ValidateSettings(probe);
     probe.Rewind();
 
-    /* Fail-closed: a file whose presets are all invalid, or whose settings
-     * contain one bad value, is rejected whole. Live values and the previous
-     * in-memory tables are kept. */
-    if (!settingsOk || (totalPresets > 0 && validPresets == 0))
+    /* Fail-closed on the ONE table that still means something: a settings block
+     * with a bad value rejects the file whole (live values and the previous table
+     * are kept). Preset blocks are not validated -- they are not read. */
+    if (!settingsOk)
     {
         delete probe;
-        Format(msg, msgLen, "config rejected (presets valid=%d/%d settings=%s)",
-               validPresets, totalPresets, settingsOk ? "ok" : "invalid");
+        Format(msg, msgLen, "config rejected (settings invalid)");
         return false;
     }
-
-    char active[CS2U_NAME_LEN];
-    probe.GetString("active_preset", active, sizeof(active), "");
 
     char alias[8];
     char simple[8];
@@ -227,8 +263,7 @@ bool CS2U_ConfigLoad(bool initial, char[] msg, int msgLen)
     }
     delete probe;
 
-    /* Commit phase: re-import so the navigation state is clean and only the
-     * presets that passed validation above are committed. */
+    /* Commit phase: re-import so the navigation state is clean. */
     KeyValues kv = new KeyValues("CS2Unified");
     if (!CS2U_KvImport(kv, path))
     {
@@ -237,74 +272,58 @@ bool CS2U_ConfigLoad(bool initial, char[] msg, int msgLen)
         return false;
     }
 
-    if (validPresets > 0)
-    {
-        g_iPresetCount = 0;
-        CS2U_CommitPresets(kv);
-    }
-    CS2U_CommitSettings(kv, settingsOk);
+    /* An upgraded file still carries the old preset block. Say how many, once, so
+     * an operator who wonders where the presets went gets a line that names the
+     * file and the version -- and so the loader cannot silently look like it
+     * loaded something it did not. */
+    if (hasPresets)
+        CS2U_Log("CONFIG-LEGACY-PRESETS sections=%d ignored (presets removed in %s; settings are the only persisted table)",
+                 CS2U_CountSections(kv, "presets"), CS2U_VERSION);
+
+    /* A file that PARSED but carries no settings section is either a hand edit or a
+     * truncation.  Clearing the table here (the old behaviour) is what turned a file
+     * cut short in the presets into "every persisted setting is gone": the missing
+     * section is legal, so validation passed and CommitSettings wiped the table.
+     * Keep the table and say so; deleting the file stays the way to reset on purpose. */
+    if (hasSettings)
+        CS2U_CommitSettings(kv, settingsOk);
+    else
+        CS2U_Log("CONFIG-WARN-NO-SETTINGS %s (persisted table kept; delete the file to reset)", path);
     /* 1.0.12: the tick adaptation ("env" section).  Soft-fail on purpose --
-     * one malformed aux key must not reject the 39 settings above. */
+     * one malformed aux key must not reject the 53 settings above. */
     CS2U_EnvLoadFromConfig(kv);
     delete kv;
-
-    strcopy(g_sActivePreset, sizeof(g_sActivePreset), active);
-    if (g_cvUPreset != null)
-        SetConVarString(g_cvUPreset, g_sActivePreset);
 
     if (alias[0] != '\0' && g_cvUMenuChatAlias != null)
         SetConVarInt(g_cvUMenuChatAlias, StringToInt(alias) != 0 ? 1 : 0);
     if (simple[0] != '\0' && g_cvUSimpleMode != null)
         SetConVarInt(g_cvUSimpleMode, StringToInt(simple) != 0 ? 1 : 0);
 
-    Format(msg, msgLen, "%s: presets=%d/%d (invalid=%d) settings=%s active=%s",
+    Format(msg, msgLen, "%s: settings=%s env=%s legacy_presets=%s",
            initial ? "initial load" : "reload",
-           g_iPresetCount, totalPresets, invalidPresets,
-           settingsOk ? "accepted" : "rejected", g_sActivePreset[0] ? g_sActivePreset : "(none)");
+           settingsOk ? "accepted" : "rejected",
+           hasEnv ? "read" : "absent",
+           hasPresets ? "ignored" : "none");
     return true;
 }
 
-void CS2U_ValidatePresets(KeyValues kv, int &validPresets, int &invalidPresets, int &totalPresets)
+/* How many subsections a block carries.  Used only for the legacy-preset log line:
+ * the number is what tells an operator "your file still has 7 presets in it", so it
+ * has to be counted rather than assumed, and it must not cost the commit pass a
+ * second walk over the tree. */
+int CS2U_CountSections(KeyValues kv, const char[] section)
 {
-    validPresets = 0;
-    invalidPresets = 0;
-    totalPresets = 0;
-
-    if (!kv.JumpToKey("presets"))
-        return;
+    if (!kv.JumpToKey(section))
+        return 0;
+    int n = 0;
     if (!kv.GotoFirstSubKey())
     {
         kv.Rewind();
-        return;
+        return 0;
     }
-
-    do
-    {
-        char name[CS2U_NAME_LEN];
-        kv.GetSectionName(name, sizeof(name));
-
-        bool ok = true;
-        for (int i = 0; i < g_iParamCount && ok; i++)
-        {
-            char value[CS2U_VALUE_LEN];
-            kv.GetString(g_sParamCvar[i], value, sizeof(value), CS2U_ABSENT);
-            if (StrEqual(value, CS2U_ABSENT))
-                continue;
-
-            float parsed;
-            char err[160];
-            if (!CS2U_ParamValidate(i, value, parsed, err, sizeof(err)))
-            {
-                CS2U_Log("CONFIG-BAD-PRESET preset=%s %s", name, err);
-                ok = false;
-            }
-        }
-        if (ok) validPresets++;
-        else    invalidPresets++;
-        totalPresets++;
-    }
-    while (kv.GotoNextKey());
+    do { n++; } while (kv.GotoNextKey());
     kv.Rewind();
+    return n;
 }
 
 bool CS2U_ValidateSettings(KeyValues kv)
@@ -313,12 +332,33 @@ bool CS2U_ValidateSettings(KeyValues kv)
         return true;   /* no persisted settings is valid (fresh install) */
 
     bool ok = true;
-    for (int i = 0; i < g_iParamCount && ok; i++)
+    for (int i = 0; i < g_iParamCount; i++)
     {
         char value[CS2U_VALUE_LEN];
         kv.GetString(g_sParamCvar[i], value, sizeof(value), CS2U_ABSENT);
         if (StrEqual(value, CS2U_ABSENT))
             continue;
+
+        /* The "MISSING" sentinel is not a value: it means the build that wrote the
+         * file could not resolve this ConVar.  Skipping it (instead of failing the
+         * value check) is what keeps one legacy key from rejecting the whole file,
+         * which is the same trade the unregistered-ConVar skip below makes. */
+        if (StrEqual(value, "MISSING"))
+        {
+            CS2U_Log("CONFIG-SKIP-MISSING-SENTINEL %s (value from an older build ignored)", g_sParamCvar[i]);
+            continue;
+        }
+
+        /* A parameter whose ConVar is not registered in this build cannot be
+         * applied at all, so skip that one key instead of rejecting the file.
+         * Rejecting it traded one unusable parameter for every other setting
+         * on the server (docs/06 L33).  The loop no longer stops at the first
+         * failure either, so one load reports every bad key. */
+        if (FindConVar(g_sParamCvar[i]) == null)
+        {
+            CS2U_Log("CONFIG-SKIP-SETTING %s (ConVar not registered in this build)", g_sParamCvar[i]);
+            continue;
+        }
 
         float parsed;
         char err[160];
@@ -328,67 +368,26 @@ bool CS2U_ValidateSettings(KeyValues kv)
             ok = false;
         }
     }
+    /* 1.0.46 (docs\65 §7): a settings table written before the movement master
+     * switches left the managed list still carries them.  They are not "invalid"
+     * (the loop above only reads managed names, so nothing rejects the file) but
+     * silently ignoring two keys an operator can see in the file is how "it keeps
+     * resetting my value" reports start.  One line per key, by name. */
+    kv.Rewind();
+    if (kv.JumpToKey("settings"))
+    {
+        char probe[64];
+        kv.GetString("cs2movement_enable", probe, sizeof(probe), CS2U_ABSENT);
+        if (!StrEqual(probe, CS2U_ABSENT))
+            CS2U_Log("CONFIG-LEGACY-SWITCH cs2movement_enable=%s ignored (owned by cs2u_movement_source since %s)",
+                     probe, CS2U_VERSION);
+        kv.GetString("cs16movement_enable", probe, sizeof(probe), CS2U_ABSENT);
+        if (!StrEqual(probe, CS2U_ABSENT))
+            CS2U_Log("CONFIG-LEGACY-SWITCH cs16movement_enable=%s ignored (owned by cs2u_movement_source since %s)",
+                     probe, CS2U_VERSION);
+    }
     kv.Rewind();
     return ok;
-}
-
-void CS2U_CommitPresets(KeyValues kv)
-{
-    if (!kv.JumpToKey("presets"))
-        return;
-    if (!kv.GotoFirstSubKey())
-    {
-        kv.Rewind();
-        return;
-    }
-
-    do
-    {
-        char name[CS2U_NAME_LEN];
-        kv.GetSectionName(name, sizeof(name));
-
-        /* Re-validate so the commit matches what the probe pass accepted. */
-        bool ok = true;
-        int entries = 0;
-        for (int i = 0; i < g_iParamCount && ok; i++)
-        {
-            char value[CS2U_VALUE_LEN];
-            kv.GetString(g_sParamCvar[i], value, sizeof(value), CS2U_ABSENT);
-            if (StrEqual(value, CS2U_ABSENT))
-                continue;
-            float parsed;
-            char err[160];
-            if (!CS2U_ParamValidate(i, value, parsed, err, sizeof(err)))
-            {
-                ok = false;
-                break;
-            }
-            entries++;
-        }
-        if (!ok || g_iPresetCount >= CS2U_MAX_PRESETS)
-            continue;
-        if (entries > CS2U_MAX_ENTRIES)
-            entries = CS2U_MAX_ENTRIES;
-
-        int p = g_iPresetCount++;
-        strcopy(g_sPresetName[p], CS2U_NAME_LEN, name);
-        g_iPresetEntries[p] = 0;
-
-        int stored = 0;
-        for (int i = 0; i < g_iParamCount && stored < entries; i++)
-        {
-            char value[CS2U_VALUE_LEN];
-            kv.GetString(g_sParamCvar[i], value, sizeof(value), CS2U_ABSENT);
-            if (StrEqual(value, CS2U_ABSENT))
-                continue;
-            strcopy(g_sPresetCvar[p][stored], CS2U_CVAR_LEN, g_sParamCvar[i]);
-            strcopy(g_sPresetValue[p][stored], CS2U_VALUE_LEN, value);
-            stored++;
-        }
-        g_iPresetEntries[p] = stored;
-    }
-    while (kv.GotoNextKey());
-    kv.Rewind();
 }
 
 void CS2U_CommitSettings(KeyValues kv, bool settingsOk)
@@ -408,8 +407,17 @@ void CS2U_CommitSettings(KeyValues kv, bool settingsOk)
     {
         char value[CS2U_VALUE_LEN];
         kv.GetString(g_sParamCvar[i], value, sizeof(value), CS2U_ABSENT);
+        /* CS2U_ABSENT (key not in the file) and the legacy "MISSING" sentinel both
+         * mean "no value for this parameter".  Files written by an older build can
+         * still carry the sentinel; treating it as absent lets such a file heal
+         * instead of being rejected as a bad value on every load. */
         if (StrEqual(value, CS2U_ABSENT))
             continue;
+        if (StrEqual(value, "MISSING"))
+        {
+            CS2U_Log("CONFIG-SKIP-MISSING-SENTINEL %s (value from an older build ignored)", g_sParamCvar[i]);
+            continue;
+        }
         strcopy(g_sPersistValue[i], CS2U_VALUE_LEN, value);
         g_bPersistPresent[i] = true;
     }
@@ -423,6 +431,18 @@ void CS2U_CapturePersisted()
 {
     for (int i = 0; i < g_iParamCount; i++)
     {
+        if (!CS2U_ParamExists(i))
+        {
+            /* An unregistered ConVar has no value to persist.  Capturing the
+             * "MISSING" sentinel here marked the slot present with a value that can
+             * never validate, and ApplyPersistedSettings refuses the WHOLE table
+             * when one entry is invalid -- so a single half-loaded module silently
+             * stopped every other persisted setting from being applied. */
+            g_bPersistPresent[i] = false;
+            g_sPersistValue[i][0] = '\0';
+            continue;
+        }
+
         CS2U_ParamRaw(i, g_sPersistValue[i], CS2U_VALUE_LEN);
         g_bPersistPresent[i] = true;
     }
@@ -436,7 +456,7 @@ bool CS2U_PersistLive(char[] msg, int msgLen)
     /* Write first, then update the in-memory table. If the write fails the old
      * table remains, so the next map reverts the change instead of silently
      * keeping a value that is not on disk. */
-    bool ok = CS2U_ConfigWriteInternal(g_sActivePreset, true, msg, msgLen);
+    bool ok = CS2U_ConfigWriteInternal(true, msg, msgLen);
     if (ok)
         CS2U_CapturePersisted();
     return ok;
@@ -445,6 +465,7 @@ bool CS2U_PersistLive(char[] msg, int msgLen)
 int CS2U_ApplyPersistedSettings()
 {
     int present = 0;
+    int unregistered = 0;
     int invalid = 0;
     char err[160];
     float parsed;
@@ -454,139 +475,134 @@ int CS2U_ApplyPersistedSettings()
         if (!g_bPersistPresent[i])
             continue;
         present++;
+
+        /* 2026-12-11 (docs\54 D2, the split's blast radius): 37 of the 52
+         * managed parameters are created by cs2movement.smx.  When that package
+         * is absent they are not "invalid values" -- they are parameters whose
+         * owner is not loaded.  CS2U_ValidateSettings (:393) already skips that
+         * case; this loop counted
+         * it as invalid and then refused the WHOLE table, so one missing plugin
+         * also stopped the 15 feel / management settings from being applied.
+         * Same trade, same reason, the one place that had been missed. */
+        if (FindConVar(g_sParamCvar[i]) == null)
+        {
+            unregistered++;
+            continue;
+        }
         if (!CS2U_ParamValidate(i, g_sPersistValue[i], parsed, err, sizeof(err)))
         {
             CS2U_Log("PERSIST-INVALID %s", err);
             invalid++;
         }
     }
+    if (unregistered > 0)
+        CS2U_Log("PERSIST-SKIP-UNREGISTERED n=%d (owner package not loaded; the keys stay in the file)",
+                 unregistered);
     if (invalid > 0)
     {
         CS2U_Log("PERSIST-REJECT present=%d invalid=%d (nothing applied)", present, invalid);
         return 0;
     }
 
+    CS2U_Log("PERSIST-SCAN present=%d params=%d (applying)", present, g_iParamCount);
+
+    /* Re-applying the file is not an operator action: it must not move the undo
+     * point, or every changelevel would silently redefine "undo" as "the values
+     * before this map" (docs\59 section 2 item 3). */
+    g_bSnapSuppressed = true;
     int applied = 0;
     for (int i = 0; i < g_iParamCount; i++)
     {
         if (!g_bPersistPresent[i])
+            continue;
+        /* Same skip in the apply loop: without it every unregistered key wrote
+         * its own PERSIST-SET-FAILED line and `applied` stopped meaning
+         * "values that really landed". */
+        if (FindConVar(g_sParamCvar[i]) == null)
             continue;
         if (CS2U_ParamSet(i, g_sPersistValue[i], err, sizeof(err)))
             applied++;
         else
             CS2U_Log("PERSIST-SET-FAILED %s", err);
     }
+    g_bSnapSuppressed = false;
 
-    if (applied > 0 && g_sActivePreset[0] != '\0' && g_cvUPreset != null)
-        SetConVarString(g_cvUPreset, g_sActivePreset);
+    /* 1.0.52 (docs\70): the replicated ratio must match whatever the seven feel
+     * cvars ended up as -- a changelevel re-applies the table without going
+     * through the menu, and a stale ratio would move every client's bullets. */
+    CS2U_PublishAimRatio();
+
     return applied;
+}
+
+/* 2026-12-11 (docs\54 D4): the catch-up path for the engine package arriving
+ * AFTER this plugin -- `sm plugins load cs2movement`, a first load refused by
+ * the DHooks gate and then fixed, or any load order other than alphabetical.
+ * Everything below ran once at boot against a link that was down, and none of
+ * it re-runs on its own:
+ *   - the persisted table (cs2u_core.sp:262 -- the only apply a hibernating
+ *     server is guaranteed to reach);
+ *   - the weapon-table cache (cs2u_weapon.sp:122, 18 shipped defaults);
+ *   - the stored tick adaptation (cs2u_env.sp:583).
+ * Same functions, same order as the boot path, so "late" ends up equal to
+ * "normal" instead of merely close.  Called from OnLibraryAdded, which fires
+ * only in the late case: on a normal boot the package registers its library
+ * before this plugin exists, so there is nothing to catch up on. */
+void CS2U_EngineLinkCatchUp()
+{
+    int applied = CS2U_ApplyPersistedSettings();
+    if (applied > 0)
+    {
+        CS2U_ReconcileMovement();
+        CS2UE_MoveCheckSlideReadiness("late-package");
+        CS2U_Log("PERSIST-LATE params=%d (package arrived after boot)", applied);
+    }
+    /* The weapon page cached the shipped defaults while the table was
+     * unreachable; the engine now owns a real table. */
+    CS2U_WeaponRefresh();
+    /* The tick adaptation is not one of the managed settings, so nothing else
+     * puts it back. */
+    CS2U_EnvApplyStored();
 }
 
 /* ---- save ---------------------------------------------------------------- */
 
-bool CS2U_ConfigSave(int client, const char[] presetName, char[] msg, int msgLen)
+/* 1.0.45 (docs\56 phase 2b-2): save has ONE meaning now -- write the 53 live
+ * values into `settings`.  The old signature took an optional preset name and,
+ * with one, also overwrote that preset's entries; presets are gone, so the name
+ * parameter went with them and a name typed at the command is answered by the
+ * command instead of being silently ignored here. */
+bool CS2U_ConfigSave(int client, char[] msg, int msgLen)
 {
-    char active[CS2U_NAME_LEN];
-    strcopy(active, sizeof(active), g_sActivePreset);
-
-    int mode = -1;
-    bool isNew = false;
-    if (presetName[0] != '\0')
+    /* Write first, then take the in-memory copy (MED-04). */
+    if (!CS2U_ConfigWriteInternal(true, msg, msgLen))
     {
-        mode = CS2U_ModeFind(presetName);
-        if (mode < 0)
-        {
-            if (g_iPresetCount >= CS2U_MAX_PRESETS)
-            {
-                Format(msg, msgLen, "preset limit reached (%d)", CS2U_MAX_PRESETS);
-                return false;
-            }
-            mode = g_iPresetCount++;
-            strcopy(g_sPresetName[mode], CS2U_NAME_LEN, presetName);
-            g_iPresetEntries[mode] = 0;
-            isNew = true;
-        }
-        strcopy(active, sizeof(active), presetName);
-    }
-
-    /* Write first, mutate the preset table only after success (MED-04). */
-    if (!CS2U_ConfigWriteInternal(active, true, msg, msgLen, mode))
-    {
-        if (isNew)
-            g_iPresetCount--;
         char detail[256];
         CS2U_ConfigLoad(false, detail, sizeof(detail));
         return false;
     }
 
-    if (mode >= 0)
-    {
-        int stored = 0;
-        for (int i = 0; i < g_iParamCount && stored < CS2U_MAX_ENTRIES; i++)
-        {
-            strcopy(g_sPresetCvar[mode][stored], CS2U_CVAR_LEN, g_sParamCvar[i]);
-            CS2U_ParamRaw(i, g_sPresetValue[mode][stored], CS2U_VALUE_LEN);
-            stored++;
-        }
-        g_iPresetEntries[mode] = stored;
-    }
-
     CS2U_CapturePersisted();
-    strcopy(g_sActivePreset, sizeof(g_sActivePreset), active);
-    if (g_cvUPreset != null)
-        SetConVarString(g_cvUPreset, g_sActivePreset);
-    CS2U_ActionLog("save preset=%s settings=%d by=%d",
-                   active[0] ? active : "(none)", g_iParamCount, client);
+    CS2U_ActionLog("save settings=%d by=%d", g_iParamCount, client);
 
     char path[PLATFORM_MAX_PATH];
     CS2U_ConfigPath(path, sizeof(path));
-    if (active[0])
-        Format(msg, msgLen, "Saved %d parameters to %s (preset %s)", g_iParamCount, path, active);
-    else
-        Format(msg, msgLen, "Saved %d parameters to %s", g_iParamCount, path);
+    Format(msg, msgLen, "Saved %d parameters to %s", g_iParamCount, path);
     return true;
 }
 
-bool CS2U_ConfigWriteInternal(const char[] activePreset, bool includeSettings, char[] msg, int msgLen, int overrideMode = -1)
+bool CS2U_ConfigWriteInternal(bool includeSettings, char[] msg, int msgLen)
 {
     char path[PLATFORM_MAX_PATH];
     CS2U_ConfigPath(path, sizeof(path));
 
     KeyValues kv = new KeyValues("CS2Unified");
-    kv.SetString("schema", "1");
+    /* schema 2 = "settings is the only table" (1.0.45, docs\56 phase 2b-2).  The
+     * number is informational: the loader keys off which sections are present,
+     * because a file written by 1.0.45 and a file written by this build have to be
+     * readable by the same code. */
+    kv.SetString("schema", "2");
     kv.SetString("version", CS2U_VERSION);
-    kv.SetString("active_preset", activePreset);
-
-    if (!kv.JumpToKey("presets", true))
-    {
-        delete kv;
-        Format(msg, msgLen, "cannot create presets section");
-        return false;
-    }
-    for (int p = 0; p < g_iPresetCount; p++)
-    {
-        if (!kv.JumpToKey(g_sPresetName[p], true))
-            continue;
-        if (p == overrideMode)
-        {
-            /* Serialize the live values for this one preset without mutating the
-             * in-memory table first, so a failed write cannot leave memory ahead
-             * of disk (MED-04). */
-            for (int i = 0; i < g_iParamCount; i++)
-            {
-                char raw[CS2U_VALUE_LEN];
-                CS2U_ParamRaw(i, raw, sizeof(raw));
-                kv.SetString(g_sParamCvar[i], raw);
-            }
-        }
-        else
-        {
-            for (int e = 0; e < g_iPresetEntries[p]; e++)
-                kv.SetString(g_sPresetCvar[p][e], g_sPresetValue[p][e]);
-        }
-        kv.GoBack();
-    }
-    kv.GoBack();
 
     if (!kv.JumpToKey("settings", true))
     {
@@ -598,6 +614,13 @@ bool CS2U_ConfigWriteInternal(const char[] activePreset, bool includeSettings, c
     {
         for (int i = 0; i < g_iParamCount; i++)
         {
+            /* Never write the "MISSING" sentinel: a parameter whose ConVar is not
+             * registered in this build has no value to record, and the sentinel it
+             * used to record became a permanently invalid entry for every later
+             * build that does register the ConVar. */
+            if (!CS2U_ParamExists(i))
+                continue;
+
             char raw[CS2U_VALUE_LEN];
             CS2U_ParamRaw(i, raw, sizeof(raw));
             kv.SetString(g_sParamCvar[i], raw);
@@ -650,11 +673,13 @@ bool CS2U_ConfigWriteInternal(const char[] activePreset, bool includeSettings, c
 
 /* ---- snapshot / rollback ------------------------------------------------- */
 
+/* 1.0.45 (docs\56 phase 2b-2): the snapshot is the 53 values, nothing else.  It
+ * used to also remember a preset NAME so a rollback could restore the "active
+ * preset" label -- with the label gone, restoring values is the whole job. */
 void CS2U_Snapshot()
 {
     for (int i = 0; i < g_iParamCount; i++)
         CS2U_ParamRaw(i, g_sSnapValue[i], CS2U_VALUE_LEN);
-    strcopy(g_sSnapPreset, sizeof(g_sSnapPreset), g_sActivePreset);
     g_bSnapValid = true;
 }
 
@@ -662,12 +687,16 @@ bool CS2U_Rollback(char[] msg, int msgLen)
 {
     if (!g_bSnapValid)
     {
-        Format(msg, msgLen, "no snapshot yet: apply a preset or change a parameter first");
+        Format(msg, msgLen, "no snapshot yet: change a parameter first (every edit snapshots the previous 53 values)");
         return false;
     }
 
     int restored = 0;
     char err[160];
+    /* Restoring the snapshot must not take a new one -- otherwise a rollback would
+     * leave "the state before the rollback" as the next undo point and the operator
+     * could never get back. */
+    g_bSnapSuppressed = true;
     for (int i = 0; i < g_iParamCount; i++)
     {
         if (CS2U_ParamSet(i, g_sSnapValue[i], err, sizeof(err)))
@@ -675,17 +704,15 @@ bool CS2U_Rollback(char[] msg, int msgLen)
         else
             CS2U_Log("ROLLBACK-SET-FAILED %s", err);
     }
+    g_bSnapSuppressed = false;
 
-    strcopy(g_sActivePreset, sizeof(g_sActivePreset), g_sSnapPreset);
-    if (g_cvUPreset != null)
-        SetConVarString(g_cvUPreset, g_sActivePreset);
     CS2U_ReconcileMovement();
-    CS2U_ActionLog("rollback restored=%d preset=%s", restored, g_sActivePreset);
+    CS2U_ActionLog("rollback restored=%d", restored);
 
     /* A rollback that is silently undone by the next changelevel would not be a
      * rollback: persist the restored state as the new settings. */
     char persistMsg[256];
-    bool persisted = CS2U_ConfigWriteInternal(g_sSnapPreset, true, persistMsg, sizeof(persistMsg));
+    bool persisted = CS2U_ConfigWriteInternal(true, persistMsg, sizeof(persistMsg));
     if (persisted)
         CS2U_CapturePersisted();
     else
@@ -697,10 +724,6 @@ bool CS2U_Rollback(char[] msg, int msgLen)
         return false;
     }
 
-    if (g_sActivePreset[0])
-        Format(msg, msgLen, "Rolled back %d parameters to the pre-preset snapshot (preset %s)",
-               restored, g_sActivePreset);
-    else
-        Format(msg, msgLen, "Rolled back %d parameters to the pre-preset snapshot", restored);
+    Format(msg, msgLen, "Rolled back %d parameters to the last stable snapshot", restored);
     return true;
 }

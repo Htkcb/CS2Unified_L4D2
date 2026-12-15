@@ -6,7 +6,7 @@
 //                9,130,288 B
 //                SHA256 A93EC916A8F26FBEA85688C321D2BA8DD346D435FAB09A0B926DD950C2E1EA12
 // Verified by  : tools/l4d2_sig_scan.py (ASCII, stdlib only)
-//                report: E:\L4D2_DS\gamedata_work\sig_report.md
+//                report: <SIGNATURE_REPORT>
 //                each pattern below was re-run with --verify: 1 hit, UNIQUE
 //
 // PLATFORM SCOPE - WINDOWS ONLY.
@@ -46,6 +46,25 @@
             "CS2Feel::GunSpreadOffset"
             {
                 "windows"    "6124"
+            }
+
+            // Player aim-punch triple: +0x1AB4 == 6836 decimal (docs\38 section 1).
+            // m_vecPunchAngle lives in CPlayerLocalData / DT_Local, i.e. it is a
+            // real netprop, unlike the spread accumulator above.  That difference
+            // is the whole safety design here: this offset is CROSS-CHECKED at
+            // runtime against the engine's own datamap
+            // (FindSendPropInfo("CBasePlayer", "m_vecPunchAngle")); when the two
+            // disagree the write follows the netprop, not this number, so a stale
+            // build degrades to a slow-but-correct write instead of a wrong write.
+            // Evidence (docs\38 section 5, build A93EC916...):
+            //   read  : 0x100F5AB4  F3 0F 10 86 B4 1A 00 00 (movss xmm0,[esi+0x1AB4])
+            //                        then addss into [ecx+0x4C] (= CMoveData view angles)
+            //   triple: 0x100F5AB4/AC/C0 read +0x1AB4/1AB8/1ABC (three consecutive floats)
+            // Used as a bare memory offset (SetEntDataVector) only when the
+            // netprop check agrees; never on its own.
+            "CS2Feel::PunchAngleOffset"
+            {
+                "windows"    "6836"
             }
         }
 

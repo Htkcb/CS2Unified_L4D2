@@ -55,7 +55,9 @@ try {
     Add-TestCheck $suite 'plugin loaded at the expected version' `
         ($status -match ("CS2Unified {0}" -f [regex]::Escape($expected))) `
         ("expected=$expected")
-    Add-TestCheck $suite 'managed_params=39' ($status -match 'managed_params=39')
+    $expectedParams = Get-ExpectedManagedParamCount
+    Add-TestCheck $suite ("managed_params={0}" -f $expectedParams) `
+        ($expectedParams -gt 0 -and $status -match ("managed_params={0}\b" -f $expectedParams))
     Add-TestCheck $suite 'water status line with the 0.35 curve' `
         ($status -match 'water: enable=1 slowdown=0\.3' -and $status -match 'ankle=0\.883' -and `
          $status -match 'waist=0\.766' -and $status -match 'eyes=0\.649')

@@ -187,14 +187,14 @@ stock void CS2M_CrouchApplyState(int client, int buttons)
     if (!CS2M_IsSurvivor(client))
         return;
 
-    if (!GetConVarBool(FindConVar("cs2movement_write_props")))
+    if (!CS2M_CvBool("cs2movement_write_props"))
         return;
-    if (!GetConVarBool(FindConVar("cs2movement_crouch_enforce")))
+    if (!CS2M_CvBool("cs2movement_crouch_enforce"))
         return;
     if (!IsPlayerAlive(client))
         return;
 
-    float rate = GetConVarFloat(FindConVar("cs2movement_duck_rate"));
+    float rate = CS2M_CvFloat("cs2movement_duck_rate");
     if (rate <= 0.0)
         return;
 
@@ -232,13 +232,13 @@ stock void CS2M_CrouchApplyState(int client, int buttons)
     g_iLastWrittenDuckMsecs[client] = msecs;
     g_bCrouchWroteState[client] = wrote;
 
-    if (GetConVarBool(FindConVar("cs2movement_crouch_view")))
+    if (CS2M_CvBool("cs2movement_crouch_view"))
     {
         float view[3];
         if (CS2M_CrouchGetVectorProp(client, "m_vecViewOffset", view))
         {
-            float standEye = GetConVarFloat(FindConVar("cs2movement_stand_eye"));
-            float duckEye = GetConVarFloat(FindConVar("cs2movement_duck_eye"));
+            float standEye = CS2M_CvFloat("cs2movement_stand_eye");
+            float duckEye = CS2M_CvFloat("cs2movement_duck_eye");
             view[2] = standEye + (duckEye - standEye) * g_fDuckAmount[client];
             g_bCrouchWroteView[client] = CS2M_CrouchSetVectorProp(client, "m_vecViewOffset", view);
         }
@@ -251,7 +251,7 @@ stock void CS2M_CrouchApplyState(int client, int buttons)
     CS2M_CrouchGetIntProp(client, "m_bDucking", actualDucking);
     CS2M_CrouchGetIntProp(client, "m_bDucked", actualDucked);
 
-    if (GetConVarBool(FindConVar("cs2movement_debug")))
+    if (CS2M_CvBool("cs2movement_debug"))
         PrintToServer("[CS2Movement] CROUCH-WRITE client=%d amount=%.3f msecs=%d actual_time=%d actual_ducking=%d actual_ducked=%d wrote=%d view=%d",
                       client, g_fDuckAmount[client], msecs, actualTime, actualDucking, actualDucked,
                       wrote ? 1 : 0, g_bCrouchWroteView[client] ? 1 : 0);
@@ -259,7 +259,7 @@ stock void CS2M_CrouchApplyState(int client, int buttons)
 
 stock float CS2M_CrouchDuckAmount(int duckTimeMsecs)
 {
-    float rate = GetConVarFloat(FindConVar("cs2movement_duck_rate"));
+    float rate = CS2M_CvFloat("cs2movement_duck_rate");
     if (rate <= 0.0)
         return 0.0;
 
@@ -324,7 +324,7 @@ stock void CS2M_CrouchOnPlayerRunCmd(int client, int &buttons, bool &changed)
             changed = true;
             g_iDuckBlocked[client]++;
 
-            if (GetConVarBool(FindConVar("cs2movement_debug")))
+            if (CS2M_CvBool("cs2movement_debug"))
             {
                 PrintToServer("[CS2Movement] DUCK-BLOCK client=%d dt=%.4f interval=%.4f count=%d",
                               client, now - g_fLastDuckPress[client], interval, g_iDuckBlocked[client]);
@@ -341,12 +341,12 @@ stock void CS2M_CrouchOnPlayerRunCmd(int client, int &buttons, bool &changed)
 
 stock void CS2M_CrouchStatus(int client)
 {
-    float rate = GetConVarFloat(FindConVar("cs2movement_duck_rate"));
-    float interval = GetConVarFloat(FindConVar("cs2movement_time_between_ducks"));
-    float standEye = GetConVarFloat(FindConVar("cs2movement_stand_eye"));
-    float duckEye = GetConVarFloat(FindConVar("cs2movement_duck_eye"));
-    float standHull = GetConVarFloat(FindConVar("cs2movement_stand_hull"));
-    float duckHull = GetConVarFloat(FindConVar("cs2movement_duck_hull"));
+    float rate = CS2M_CvFloat("cs2movement_duck_rate");
+    float interval = CS2M_CvFloat("cs2movement_time_between_ducks");
+    float standEye = CS2M_CvFloat("cs2movement_stand_eye");
+    float duckEye = CS2M_CvFloat("cs2movement_duck_eye");
+    float standHull = CS2M_CvFloat("cs2movement_stand_hull");
+    float duckHull = CS2M_CvFloat("cs2movement_duck_hull");
 
     ReplyToCommand(client, "[CS2Movement] CROUCH duck_rate=%.2f/s time_between_ducks=%.3fs eye=%.1f->%.1f hull=%.1f->%.1f",
                    rate, interval, standEye, duckEye, standHull, duckHull);
@@ -387,6 +387,6 @@ stock void CS2M_CrouchStatus(int client)
         "[CS2Movement]   model_amount=%.3f last_written_msecs=%d wrote_state=%d wrote_view=%d crouch_enforce=%d write_props=%d",
         g_fDuckAmount[client], g_iLastWrittenDuckMsecs[client],
         g_bCrouchWroteState[client] ? 1 : 0, g_bCrouchWroteView[client] ? 1 : 0,
-        GetConVarInt(FindConVar("cs2movement_crouch_enforce")),
-        GetConVarInt(FindConVar("cs2movement_write_props")));
+        CS2M_CvInt("cs2movement_crouch_enforce"),
+        CS2M_CvInt("cs2movement_write_props"));
 }

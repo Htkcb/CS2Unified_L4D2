@@ -1,0 +1,79 @@
+{
+  "schema": "linkcontract.v1",
+  "note": "The ONE hand-written source for the package boundary (docs/54 stage 3, the deferred contract generator). Every name here used to be written by hand in THREE places -- the link file's `native` declaration, cs2unified.sp's MarkNativeAsOptional list, and the package entry's CreateNative call -- and a rename on any one of them produced a plugin that compiled, passed review, and raised 'Native is not bound' at CALL time on a server where the package refused to load (docs/54 D1). tools/gen_engine_link.ps1 renders this file into the five *.inc fragments the sources include; verify.ps1 reruns it with -Check so a hand edit to a generated fragment is a red gate, not a silent drift. `owner` says which compilation unit publishes the native: `entry` ones are created by the package entry and are generated as CreateNative lines, `module` ones are created inside the upstream module (cs2feel_core.sp) and are only declared here so the three-way set stays complete.",
+  "marks": {
+    "host": "cs2unified.sp",
+    "function": "CS2U_LinkMarkOptionals",
+    "generated": "cs2u_link_marks.inc",
+    "guard": "_cs2u_link_marks_included"
+  },
+  "packages": [
+    {
+      "library": "cs2movement",
+      "contract": "CS2_CONTRACT_MOVEMENT",
+      "link": {
+        "host": "cs2u_engine_link.sp",
+        "generated": "cs2u_engine_link_natives.inc",
+        "guard": "_cs2u_engine_link_natives_included"
+      },
+      "register": {
+        "host": "cs2movement.sp",
+        "function": "CS2M_RegisterLinkNatives",
+        "generated": "cs2movement_link_register.inc",
+        "guard": "_cs2movement_link_register_included"
+      },
+      "natives": [
+        { "name": "CS2M_CheckParamsReady", "type": "bool", "args": [] },
+        { "name": "CS2M_Cmd_SelfTest", "type": "int", "args": ["int client", "int args"] },
+        { "name": "CS2M_MoveApplyGlobal", "type": "bool", "args": [] },
+        { "name": "CS2M_MoveCheckSlideReadiness", "type": "void", "args": ["const char[] where"] },
+        { "name": "CS2M_MoveLicenceEnabled", "type": "bool", "args": [] },
+        { "name": "CS2M_MoveReassertGlobal", "type": "void", "args": [] },
+        { "name": "CS2M_MoveSetSpeedLicence", "type": "void", "args": ["int client", "float speed", "float duckSpeed"] },
+        { "name": "CS2M_MoveSkipNotSurvivor", "type": "int", "args": [] },
+        { "name": "CS2M_PrintStatus", "type": "void", "args": ["int client"] },
+        { "name": "CS2M_SetWeaponSpeed", "type": "void", "args": ["const char[] cls", "float speed"] },
+        { "name": "CS2M_WeaponSpeedLookup", "type": "bool", "args": ["const char[] cls", "float &speed"] },
+        { "name": "CS2M_OnPlayerRunCmd", "type": "Action", "args": ["int client", "int &buttons", "int &impulse", "float vel[3]", "float angles[3]", "int &weapon", "int &subtype", "int &cmdnum", "int &tickcount", "int &seed", "int mouse[2]"] },
+        { "name": "CS16_ModelAvailable", "type": "bool", "args": [] },
+        { "name": "CS16_ModelName", "type": "void", "args": ["int model", "char[] buf", "int maxlen"] },
+        { "name": "CS16_ModelOf", "type": "int", "args": ["int client"] },
+        { "name": "CS16_ModelSwitch", "type": "bool", "args": ["int client", "int want", "bool persist"] },
+        { "name": "CS16_OnRunCmd", "type": "Action", "args": ["int client", "int &buttons", "float vel[3]", "float angles[3]"] },
+        { "name": "CS16_PrintStatus", "type": "void", "args": ["int client"] },
+        { "name": "CS16_ReloadWeaponTable", "type": "bool", "args": [] },
+        { "name": "CS16_ShouldTakeOver", "type": "bool", "args": ["int client"] },
+        { "name": "CS16_StateOf", "type": "int", "args": ["int client"] }
+      ]
+    },
+    {
+      "library": "cs2feel",
+      "contract": "CS2_CONTRACT_FEEL",
+      "link": {
+        "host": "cs2u_feel_link.sp",
+        "generated": "cs2u_feel_link_natives.inc",
+        "guard": "_cs2u_feel_link_natives_included"
+      },
+      "register": {
+        "host": "cs2feel.sp",
+        "function": "CS2F_RegisterLinkNatives",
+        "generated": "cs2feel_link_register.inc",
+        "guard": "_cs2feel_link_register_included"
+      },
+      "natives": [
+        { "name": "CS2F_IsActive", "type": "bool", "args": [], "owner": "module" },
+        { "name": "CS2F_SignaturesValid", "type": "bool", "args": [], "owner": "module" },
+        { "name": "CS2F_GetWeaponCount", "type": "int", "args": [], "owner": "module" },
+        { "name": "CS2F_GetMappedCount", "type": "int", "args": [], "owner": "module" },
+        { "name": "CS2F_GetNativeCount", "type": "int", "args": [] },
+        { "name": "CS2F_VerifySignatures", "type": "bool", "args": [] },
+        { "name": "CS2F_GetSigOffset", "type": "int", "args": [] },
+        { "name": "CS2F_GetSigError", "type": "void", "args": ["char[] buf", "int maxlen"] },
+        { "name": "CS2F_GetSpreadProfile", "type": "int", "args": [] },
+        { "name": "CS2F_GetResolvedProfile", "type": "int", "args": ["float tickrate", "int requested"] },
+        { "name": "CS2F_PrintStatus", "type": "void", "args": ["int client"] },
+        { "name": "CS2F_OnPlayerRunCmd", "type": "Action", "args": ["int client", "int &buttons", "int &impulse", "float vel[3]", "float angles[3]", "int &weapon", "int &subtype", "int &cmdnum", "int &tickcount", "int &seed", "int mouse[2]"] }
+      ]
+    }
+  ]
+}

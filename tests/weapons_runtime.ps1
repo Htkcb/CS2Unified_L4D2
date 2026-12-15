@@ -90,7 +90,10 @@ try {
     $status = Invoke-Rcon @('sm_cs2u_status')
     Add-TestCheck $suite 'plugin loaded at the expected version' `
         ($status -match ("CS2Unified {0}" -f [regex]::Escape($expected))) ("expected=$expected")
-    Add-TestCheck $suite 'managed_params=39 (weapon table is not a managed param)' ($status -match 'managed_params=39')
+    $expectedParams = Get-ExpectedManagedParamCount
+    Add-TestCheck $suite ("managed_params={0} (weapon table is not a managed param)" -f $expectedParams) `
+        ($expectedParams -gt 0 -and $status -match ("managed_params={0}\b" -f $expectedParams))
+
 
     $list = Invoke-Rcon @('sm_cs2u_weapons')
     Add-TestSection $suite '1. sm_cs2u_weapons (as shipped)' $list

@@ -17,13 +17,15 @@
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][string]$GameDir,
+    [string]$GameDir = '',
     [switch]$Apply,
     [string]$BackupDir
 )
 
 $ErrorActionPreference = 'Stop'
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
+if (-not $GameDir) { $GameDir = $env:CS2U_DS_DIR }
+if (-not $GameDir) { throw 'GameDir is required: pass -GameDir or set CS2U_DS_DIR.' }
 $L4D2 = Join-Path $GameDir 'left4dead2'
 $SM   = Join-Path $L4D2 'addons\sourcemod'
 

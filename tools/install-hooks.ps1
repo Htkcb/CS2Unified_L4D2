@@ -5,12 +5,8 @@
 .DESCRIPTION
     The hook is a POSIX sh script because Git for Windows executes hooks with its
     own shell, and it must use LF endings (CRLF hooks fail with
-    "bad interpreter").  It calls tools\ci.ps1 -Stage Static -Quiet, which runs
-    sync drift + compile + the 114 static checks in ~20 s.
-
-    Only the static stage belongs in a hook.  The runtime suites start a real
-    L4D2 server for several minutes; run those explicitly:
-        tools\ci.ps1 -Stage Runtime -Force
+    "bad interpreter"). It calls tools\ci.ps1, which runs the sensitive-data
+    scan plus compile and the static contracts. Runtime tests are never hooked.
 
 .PARAMETER Hook
     Which hooks to install (default: pre-commit).
@@ -45,18 +41,18 @@ function Get-HookBody([string]$Name) {
     return @"
 #!/bin/sh
 $marker
-# CS2Unified static gate: sync drift + compile + verification checks.
+# CS2Unified static gate: sensitive-data scan + compile + verification checks.
 # Skip a single run with:  CS2U_SKIP_CI=1 git $when ...
 if [ "`${CS2U_SKIP_CI:-0}" = "1" ]; then
   echo "${Name}: CS2U_SKIP_CI=1, static gate skipped"
   exit 0
 fi
 root="`$(git rev-parse --show-toplevel)"
-echo "${Name}: running tools/ci.ps1 -Stage Static"
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "`$root/tools/ci.ps1" -Stage Static -Quiet
+echo "${Name}: running tools/ci.ps1"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "`$root/tools/ci.ps1"
 code=`$?
 if [ `$code -ne 0 ]; then
-  echo "${Name}: static gate FAILED -- see tests/results/ci-* for the report"
+  echo "${Name}: static gate FAILED -- read the output above"
   echo "         (fix the failure, or bypass once with CS2U_SKIP_CI=1 git $when ...)"
 fi
 exit `$code
@@ -98,5 +94,4 @@ foreach ($name in $Hook) {
 }
 
 Write-Host ''
-Write-Host 'Runtime suites are not hooked on purpose (they start a real server):'
-Write-Host '  powershell -ExecutionPolicy Bypass -File tools\ci.ps1 -Stage Runtime -Force'
+Write-Host 'Runtime tests are not hooked on purpose (they start a real server); see docs\03_验证与运行.md.'

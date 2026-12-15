@@ -99,6 +99,8 @@
 #define _cs2feel_spread_included
 
 #define CS2F_SPREAD_OFFSET     6124          /* 0x17EC, IM-41 gamedata */
+int g_iSpreadWriteOffset = -1;   /* P2-1: assigned by cs2feel_core after the guard */
+
 #define CS2F_SPREAD_MAXENTS    2048          /* L4D2 edict budget */
 #define CS2F_SPREAD_MODE_OFF   0
 #define CS2F_SPREAD_MODE_ON    1
@@ -575,7 +577,12 @@ void CS2F_SpreadOnRunCmd(int client)
     g_fSpreadLastTime[weapon] = now;
     g_iSpreadLastClip[weapon] = clip;
 
-    SetEntDataFloat(weapon, CS2F_SPREAD_OFFSET, g_fSpreadValue[weapon], true);
+    /* P2-1 (docs/47): write through the verified run-time offset, not the literal. The
+     * signature guard already refuses to activate on a mismatch, so both are 6124 today
+     * -- reading the verified value makes that a property of the code rather than of two
+     * matching literals, and the guard keeps a -1 default away from SetEntDataFloat. */
+    if (g_iSpreadWriteOffset > 0)
+        SetEntDataFloat(weapon, g_iSpreadWriteOffset, g_fSpreadValue[weapon], true);
 }
 
 /* ---- deterministic self-test (unit tests for the pure model) ------------- */

@@ -1,21 +1,43 @@
-# Build artifacts (rebuild with tools\build.ps1)
+# Build outputs
 /build/
 *.smx
 
-# Release packages (tools\package.ps1)
+# Release packages
 /dist/
 
-# Deployment backups (created by tools\deploy.ps1)
+# Deployment backups (tools\deploy.ps1 / uninstall.ps1)
 /_backup/
 
-# Runtime evidence & suite outputs are NOT published in this repository.
-# The test conclusions live in docs\05_测试清单.md and the docs tables.
+# Runtime evidence and test results
 /tests/results/
+*.mdmp
 
-# Editor / OS noise
+# Client build intermediates (tracked distribution binaries live in client/bin)
+/client_src/cs2u_client/*.dll
+/client_src/cs2u_client/*.exe
+/client_src/cs2u_client/*.lib
+/client_src/cs2u_client/*.pdb
+/client_src/cs2u_client/*.log
+/client/bin/*.log
+
+# Local environment, secrets and credential files
+.env
+.env.*
+secrets/
+*.secret
+*.pem
+*.key
+rcon*.txt
+*password*.txt
+
+# Editor / OS / tool noise
 Thumbs.db
 desktop.ini
 .vscode/
 .idea/
 *.swp
+*.tmp
 *.log
+node_modules/
+__pycache__/
+*.pyc

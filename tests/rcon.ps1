@@ -1,5 +1,5 @@
 ﻿# Minimal Source RCON client used by the CS2Unified smoke tests.
-# Protocol note: the DS-side _rcon.ps1 sends EXECCOMMAND as type 3 (AUTH), so the
+# Protocol note: the DS-side RCON helper used to send EXECCOMMAND as type 3 (AUTH), so the
 # server answers id=-1 and never runs the command. This client uses the correct
 # values: AUTH=3, EXECCOMMAND=2, AUTH_RESPONSE=2, RESPONSE_VALUE=0.
 param(
@@ -11,14 +11,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-if (-not $Password) {
-    if ($env:CS2U_RCON_PASSWORD) {
-        $Password = $env:CS2U_RCON_PASSWORD
-    } else {
-        Write-Error 'RCON password not provided: pass -Password <secret> or set the CS2U_RCON_PASSWORD environment variable (you set it on the server via rcon_password).'
-        exit 1
-    }
-}
+if (-not $Password) { $Password = $env:CS2U_RCON_PASSWORD }
+if (-not $Password) { throw 'Pass -Password or set CS2U_RCON_PASSWORD.' }
 
 function Send-Packet([int]$id, [int]$type, [string]$body) {
     $b = [Text.Encoding]::UTF8.GetBytes($body)
@@ -85,11 +79,20 @@ $rid = 10
 foreach ($cmd in $Command) {
     Send-Packet $rid 2 $cmd
     $sb = New-Object System.Text.StringBuilder
-    $deadline = [DateTime]::UtcNow.AddMilliseconds(1200)
-    while ([DateTime]::UtcNow -lt $deadline) {
+    # Read until SILENCE, keyed by the command's id.  The old fixed 1200 ms
+    # window from SEND time lost replies on a loaded machine: a reply arriving
+    # after its window was left in the stream, silently discarded by the NEXT
+    # command's id check, and that command then reported an empty response
+    # (measured 2026-12-07: weapons suite, first reply of a two-command batch).
+    # Now each Read-Packet blocks up to ReadTimeoutMs; a timeout means the
+    # reply stream is complete.
+    while ($true) {
         $p = Read-Packet
-        if ($null -eq $p) { break }
-        if ($p.id -eq $rid -and $p.type -eq 0) { [void]$sb.Append($p.body) }
+        if ($null -eq $p) { break }                      # silence: done
+        if ($env:CS2U_RCON_DEBUG) { Write-Host ("  [pkt] id={0} type={1} blen={2}" -f $p.id, $p.type, $p.body.Length) }
+        if ($p.id -ne $rid) { continue }                 # stale packet from an earlier command
+        if ($p.type -eq 0) { [void]$sb.Append($p.body) }
+        if ($p.body.Length -eq 0) { break }              # end-of-response terminator
     }
     Write-Output ("### " + $cmd)
     Write-Output ($sb.ToString().Trim([char]0).TrimEnd())

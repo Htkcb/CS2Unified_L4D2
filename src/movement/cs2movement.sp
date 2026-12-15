@@ -1,11 +1,16 @@
 /**
  * cs2movement.sp -- CS2 movement & crouch physics for Left 4 Dead 2.
  *
- * Version: 0.5.3 (2026-11-07) -- adds the water-depth slowdown layer
+ * Version: 0.5.5 (2026-12-02) -- water layer: the depth factor is latched
+ *   through the air phase (cs2movement_water_air_lock, default 1).
+ *   Probing m_nWaterLevel every tick refunded the wading penalty the
+ *   moment a jump left the surface, which read as a speed boost while
+ *   wading (docs/15 Bug 2).  Landing re-probes.
+ * Version: 0.5.4 (2026-11-30) -- adds the water-depth slowdown layer
  *   (cs2movement_water.sp).  It is applied after the injury cap in both
  *   target functions, so depth costs speed on top of limp instead of
  *   replacing it.  No other physics path changed.
- * Version: 0.5.2 (2026-11-01) -- changes the shipped crouch_slide_time default
+ * Version: 0.5.3 (2026-11-30) -- lowspeed_sustain gate widened to ducked players
  *   from 0.10 s to 0.20 s (the CS2 friction-curve equivalent) and exposes
  *   crouch_slide_time / crouch_slide_min_speed as unified-layer managed
  *   parameters.  The slide curve and every other physics path are unchanged.
@@ -32,13 +37,62 @@
 #include <sdktools>
 #include <sdkhooks>
 #include <dhooks>
+/* [CS2Unified split] shared compile-time constants (version macro, model
+ * and state enums, physics-ready).  Guarded include: the package entry and
+ * cs16movement_shared.sp include it too. */
+#include "cs2movement_constants.inc"
 #include "cs2movement_config.sp"
 #include "cs2movement_injury.sp"
 #include "cs2movement_water.sp"
 #include "cs2movement_move.sp"
 #include "cs2movement_crouch.sp"
 
-#define CS2M_VERSION "0.5.3"
+/* [CS2Unified CVGATE] Cached ConVar handles (review P1-3).
+ * FindConVar is a string lookup; the gate helpers below run from three hooks per
+ * player per tick, and the module used GetConVarX(FindConVar("name")) 70 times.
+ * These accessors look each handle up once and then keep it. A missing ConVar now
+ * answers 0 / 0.0 / false instead of throwing on a null handle, which for a gate
+ * means "off" -- fail closed, not crash. */
+StringMap g_hCvGateCache = null;
+
+stock ConVar CS2M_CvGate(const char[] name)
+{
+    if (g_hCvGateCache == null)
+        g_hCvGateCache = new StringMap();
+
+    int packed = 0;
+    if (g_hCvGateCache.GetValue(name, packed))
+        return view_as<ConVar>(packed);
+
+    ConVar cv = FindConVar(name);
+    if (cv != null)
+        g_hCvGateCache.SetValue(name, view_as<int>(cv));
+    return cv;
+}
+
+stock bool CS2M_CvBool(const char[] name)
+{
+    ConVar cv = CS2M_CvGate(name);
+    return (cv != null) && GetConVarBool(cv);
+}
+
+stock int CS2M_CvInt(const char[] name)
+{
+    ConVar cv = CS2M_CvGate(name);
+    return (cv == null) ? 0 : GetConVarInt(cv);
+}
+
+stock float CS2M_CvFloat(const char[] name)
+{
+    ConVar cv = CS2M_CvGate(name);
+    return (cv == null) ? 0.0 : GetConVarFloat(cv);
+}
+
+/* [CS2Unified split] CS2M_VERSION lives in src\cs2movement_constants.inc now:
+ * the management layer prints it in its LOAD line, and after the split that
+ * layer does not compile this file -- shared compile-time text is the only
+ * channel that keeps the two smx from drifting.  CS2M_PREFIX stays here:
+ * only the engine prints with it. */
 #define CS2M_PREFIX  "[CS2Movement]"
 
 ConVar g_cvVersion = null;
@@ -112,7 +166,27 @@ public void CS2M_OnPluginStart()
 
     HookEvent("player_jump", CS2M_Event_PlayerJump, EventHookMode_Post);
 
-    AutoExecConfig(true, "cs2movement");
+    /* [CS2Unified L34] Deliberately NO AutoExecConfig here.
+     *
+     * cfg/sourcemod/cs2movement.cfg would be executed at every level init
+     * and it carries the ConVar defaults -- including
+     * `cs2movement_air_jump_speed 0` and `cs2movement_lowspeed_sustain 0`.
+     * That made it the LAST writer for those two ConVars, landing after
+     * CS2U_ScheduleStartupPersist() had put the persisted table back.
+     *
+     * No later callback can undo it on an empty server: L4D2 hibernates
+     * when no human client is connected, so OnConfigsExecuted,
+     * OnGameFrame and every CreateTimer are dead until the first player
+     * joins (smoke tickcount frozen; docs/28).  The 0.5 s timer that used
+     * to correct the overwrite therefore never runs at boot.
+     *
+     * Without this registration the apply in OnPluginStart is the last
+     * writer, which is the only ordering that needs no game frame.  The
+     * file is still shipped and `sm_cs2movement_reload` still reads it on
+     * demand; it is just no longer executed behind the operator.  cs2feel
+     * dropped its own AutoExecConfig for the same reason
+     * (src/feel/cs2feel_core.sp).
+     */
 
     PrintToServer("%s LOAD version=%s (effective state reported after configs execute)", CS2M_PREFIX, CS2M_VERSION);
 }
@@ -443,7 +517,8 @@ public Action CS2M_Cmd_SelfTest(int client, int args)
         "cs2movement_injury_temp_health",
         "cs2movement_injury_adrenaline",
         "cs2movement_water_enable",
-        "cs2movement_water_slowdown"
+        "cs2movement_water_slowdown",
+        "cs2movement_water_air_lock"
     };
 
     for (int i = 0; i < sizeof(cvars); i++)
@@ -610,6 +685,9 @@ void CS2M_CreateConVars()
     g_cvWriteProps = CreateConVar("cs2movement_write_props", "1", "Allow per-player property writes. Required by the engine speed path.", FCVAR_NOTIFY, true, 0.0, true, 1.0);
     g_cvSpeedEnforce = CreateConVar("cs2movement_speed_enforce", "1", "Write m_flMaxspeed per player (requires write_props). Required by the engine speed path.", FCVAR_NOTIFY, true, 0.0, true, 1.0);
     CreateConVar("cs2movement_engine_speed", "1", "Use the engine-layer per-player speed path (SetupMove hook; requires write_props + speed_enforce).", FCVAR_NOTIFY, true, 0.0, true, 1.0);
+    CreateConVar("cs2movement_speed_licence", "0", "Honour a per-player speed licence set through CS2M_MoveSetSpeedLicence in the SetupMove pre-hook (docs 31 8.7h). Default 0 = ignored.", FCVAR_NOTIFY, true, 0.0, true, 1.0);
+    CreateConVar("cs2movement_duck_pre", "0", "docs\38 section 6.1: 1 = state the ducked ceiling in the CheckParameters PRE-hook on mv+0x3C, so the engine keeps its surface / constraint / injury (velocity-modifier) factors; 0 = shipped post-hook write on mv+0x38 (which erases those three). Requires cs2movement_speed_licence 1 AND cs2movement_duck_speed 0 (the duck_speed post branch writes 0x38 itself and would clobber this path; that is the bench configuration). Measured 2026-12-10 (docs 40): on flat ground the post path delivers 8.1 percent short because SpeedCalc already rescaled the move vector from the pre-write 0x38, and it ignores sv_maxspeed entirely; this path delivers the asked speed and honours the engine ceiling. Judge it by the delivery gap (ppeak vs peak), not by the two paths agreeing.", FCVAR_NOTIFY, true, 0.0, true, 1.0);
+    CreateConVar("cs2movement_licence_pre", "0", "docs 38 section 6.1/6.3: 1 = state the WHOLE speed licence (standing and ducked) on mv+0x3C in the CheckParameters PRE-hook, so the engine keeps its MIN plus the surface / constraint / injury factors and the ceiling is one concept on one field; 0 = shipped split (standing through player+0x1FFC, ducked through the post-0x38 write). Requires cs2movement_speed_licence 1; the bench configuration also wants cs2movement_duck_speed 0. Stands down while the walk key is held (terror writes mv+0x3C = 100.0 for IN_SPEED, docs 38 section 3.3). cs2movement_duck_pre 1 also turns this on.", FCVAR_NOTIFY, true, 0.0, true, 1.0);
     CreateConVar("cs2movement_duck_speed", "1", "Use the engine-layer per-player crouch speed path (CCS CheckParameters hook; requires write_props + speed_enforce).", FCVAR_NOTIFY, true, 0.0, true, 1.0);
     CreateConVar("cs2movement_duck_speed_min", "76.0", "Lowest crouch speed the ground friction model can sustain (80*5.2/5.5 = 75.64). Lower CS2 targets are floored to this; 0 disables the floor.", FCVAR_NOTIFY, true, 0.0, true, 200.0);
 CreateConVar("cs2movement_air_jump_speed", "0", "Keep the weapon maxspeed while airborne when L4D2's automatic jump-crouch puts the player in the duck hull (CS2 does not duck in the air). Restores CS2 air acceleration at 64 tick, where the engine duck speed would otherwise cut the air accelerate term from 30 to ~14 u/s per tick. Opt-in: server-side only, the client still predicts the engine duck speed. Requires write_props + speed_enforce and DHooks/CS2M_CheckParams.", FCVAR_NOTIFY, true, 0.0, true, 1.0);

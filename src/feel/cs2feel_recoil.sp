@@ -59,7 +59,37 @@
 #endif
 #define _cs2feel_recoil_included
 
-#define CS2F_PUNCH_OFFSET   0x1AB4   /* server: m_vecPunchAngle (TV-27) */
+/* ---------------------------------------------------------------------------
+ * PUNCH SITE (review P0-1, docs\41 section 8)
+ *
+ * m_vecPunchAngle is a real netprop (CPlayerLocalData / DT_Local, CNetworkQAngle,
+ * docs\38 section 1), unlike the spread accumulator.  That lets this module stop
+ * trusting a bare literal: the write address now comes from gamedata AND is
+ * cross-checked against the engine's own datamap at first use.
+ *
+ *   CS2Feel::PunchAngleOffset (gamedata) == FindSendPropInfo(m_vecPunchAngle)
+ *       -> RAW: keep the low-overhead SetEntDataVector path (zero behaviour change)
+ *   disagree
+ *       -> NET: write through the netprop name, i.e. follow the engine.  A stale
+ *          gamedata can no longer point the write at the wrong field.
+ *   no netprop entry at all
+ *       -> UNCHECKED: raw only, logged once, so the gap is visible instead of silent.
+ *   no gamedata either
+ *       -> NONE: recoil/ballistics stop writing and the native kick stays.
+ *
+ * The three-way outcome is reported by sm_cs2feel_status and by the
+ * PUNCH-SITE-* log words.  Nothing here writes a probe value into the player.
+ * ------------------------------------------------------------------------- */
+#define CS2F_PUNCH_OFFSET_EXPECTED   6836   /* 0x1AB4, docs\38 section 1 */
+#define CS2F_PUNCH_SITE_NONE         0
+#define CS2F_PUNCH_SITE_RAW          1      /* gamedata offset == netprop offset */
+#define CS2F_PUNCH_SITE_NET          2      /* they disagree; follow the netprop */
+#define CS2F_PUNCH_SITE_UNCHECKED    3      /* no netprop to compare against */
+
+int  g_iPunchOffset    = -1;   /* gamedata offset, resolved by cs2feel_core */
+int  g_iPunchNetOffset = -1;
+int  g_iPunchSite      = CS2F_PUNCH_SITE_NONE;
+bool g_bPunchSiteTried = false;
 #define CS2F_RECOIL_MODE_OFF 0
 #define CS2F_RECOIL_MODE_ON  1
 
@@ -107,6 +137,107 @@ bool  g_bRecoilWrap = true;
    double count; the clip path stays authoritative on normal servers. */
 int   g_iRecoilFired[MAXPLAYERS + 1];   /* weapon_fire events since the last command */
 
+/* ---- punch site: gamedata offset + netprop cross-check -------------------- */
+
+/** Called by cs2feel_core after gamedata resolves; -1 means "no entry". */
+void CS2F_PunchSiteOf(int offset)
+{
+    g_iPunchOffset = (offset >= 0) ? offset : -1;
+    g_iPunchNetOffset = -1;
+    g_iPunchSite = CS2F_PUNCH_SITE_NONE;
+    g_bPunchSiteTried = false;
+}
+
+/** Forget the decision (called from the signature guard so a reload re-probes). */
+void CS2F_PunchSiteReset()
+{
+    g_iPunchOffset = -1;
+    g_iPunchNetOffset = -1;
+    g_iPunchSite = CS2F_PUNCH_SITE_NONE;
+    g_bPunchSiteTried = false;
+}
+
+/** Resolve the channel exactly once per decision cycle.  Cheap: two datamap lookups. */
+void CS2F_PunchSiteEnsure()
+{
+    if (g_bPunchSiteTried)
+        return;
+    g_bPunchSiteTried = true;
+
+    int net = FindSendPropInfo("CBasePlayer", "m_vecPunchAngle");
+    if (net < 0)
+        net = FindSendPropInfo("CTerrorPlayer", "m_vecPunchAngle");
+    g_iPunchNetOffset = net;
+
+    if (net >= 0 && net == g_iPunchOffset)
+    {
+        g_iPunchSite = CS2F_PUNCH_SITE_RAW;
+        LogRecoil("PUNCH-SITE-VERIFIED channel=raw offset=%d", g_iPunchOffset);
+    }
+    else if (net >= 0)
+    {
+        g_iPunchSite = CS2F_PUNCH_SITE_NET;
+        LogRecoil("PUNCH-SITE-MISMATCH gamedata=%d netprop=%d channel=net",
+                  g_iPunchOffset, net);
+    }
+    else if (g_iPunchOffset >= 0)
+    {
+        g_iPunchSite = CS2F_PUNCH_SITE_UNCHECKED;
+        LogRecoil("PUNCH-SITE-UNVERIFIED gamedata=%d netprop=-1 channel=raw",
+                  g_iPunchOffset);
+    }
+    else
+    {
+        g_iPunchSite = CS2F_PUNCH_SITE_NONE;
+        LogRecoil("PUNCH-SITE-MISSING gamedata=-1 netprop=-1 recoil/ballistics stay off");
+    }
+}
+
+bool CS2F_PunchReady()
+{
+    CS2F_PunchSiteEnsure();
+    return g_iPunchSite != CS2F_PUNCH_SITE_NONE;
+}
+
+int CS2F_PunchSite()
+{
+    CS2F_PunchSiteEnsure();
+    return g_iPunchSite;
+}
+
+int CS2F_PunchOffsetValue()
+{
+    return g_iPunchOffset;
+}
+
+int CS2F_PunchNetOffsetValue()
+{
+    CS2F_PunchSiteEnsure();
+    return g_iPunchNetOffset;
+}
+
+/** The one write path for m_vecPunchAngle.  No-op when the site is unresolved. */
+stock void CS2F_PunchWrite(int client, const float vec[3])
+{
+    CS2F_PunchSiteEnsure();
+    if (g_iPunchSite == CS2F_PUNCH_SITE_NET)
+        SetEntPropVector(client, Prop_Send, "m_vecPunchAngle", vec);
+    else if (g_iPunchSite != CS2F_PUNCH_SITE_NONE)
+        SetEntDataVector(client, g_iPunchOffset, vec, true);
+}
+
+/** The one read path for m_vecPunchAngle.  Zeroes the output when unresolved. */
+stock void CS2F_PunchRead(int client, float vec[3])
+{
+    vec[0] = 0.0;
+    vec[1] = 0.0;
+    vec[2] = 0.0;
+    CS2F_PunchSiteEnsure();
+    if (g_iPunchSite == CS2F_PUNCH_SITE_NET)
+        GetEntPropVector(client, Prop_Send, "m_vecPunchAngle", vec);
+    else if (g_iPunchSite != CS2F_PUNCH_SITE_NONE)
+        GetEntDataVector(client, g_iPunchOffset, vec);
+}
 /* ---- pure mapping helpers (unit-tested) --------------------------------- */
 
 /** Shot numbers are 1-based; sequence rows are 0-based. */
@@ -205,6 +336,25 @@ stock float CS2F_RecoilCurveCompensate(float target, float dt, float k, float r,
 
 /* ---- module lifecycle ---------------------------------------------------- */
 
+/**
+ * P2-3 (docs/47): clear one client's spray state. L4D2 reuses slots, so without this a
+ * reconnecting client inherited the previous occupant's shot counter and float index
+ * and resumed mid-pattern for its first shots. Called from cs2unified.sp's
+ * OnClientDisconnect, the same place the cs1.6 layer clears its own per-slot cache.
+ */
+void CS2F_RecoilResetClient(int client)
+{
+    if (client < 1 || client > MaxClients)
+        return;
+    g_iRecoilShot[client] = 0;
+    g_iRecoilWeaponId[client] = 0;
+    g_iRecoilLastClip[client] = -1;
+    g_bRecoilSeen[client] = false;
+    g_fRecoilIndex[client] = 0.0;
+    g_fRecoilLastShot[client] = 0.0;
+    g_fRecoilLastUpdate[client] = 0.0;
+    g_iRecoilFired[client] = 0;
+}
 void CS2F_RecoilInit()
 {
     for (int i = 0; i <= MAXPLAYERS; i++)
@@ -341,6 +491,11 @@ void CS2F_RecoilOnRunCmd(int client)
     if (g_iRecoilMode != CS2F_RECOIL_MODE_ON)
         return;
 
+    /* P0-1: no verified write site -> leave the native kick alone entirely rather
+       than write a punch we cannot address.  Cost is one cached int compare. */
+    if (!CS2F_PunchReady())
+        return;
+
     if (client < 1 || client > MaxClients)
         return;
     if (!IsClientInGame(client) || IsFakeClient(client) || !IsPlayerAlive(client))
@@ -406,8 +561,7 @@ void CS2F_RecoilOnRunCmd(int client)
     /* TR-53: exactly one shot source per command.  On an infinite-ammo server the
        clip is pinned, so count weapon_fire events; otherwise the clip decrease is
        authoritative (unchanged pre-TR-53 behaviour). */
-    ConVar cvInfAmmo = FindConVar("sv_infinite_ammo");
-    bool eventSource = (cvInfAmmo != null) && (cvInfAmmo.IntValue != 0);
+    bool eventSource = CS2F_InfiniteAmmo();
 
     int shots = 0;
     if (eventSource)
@@ -438,17 +592,30 @@ void CS2F_RecoilOnRunCmd(int client)
 /* TR-53: apply a batch of detected shots (clip decrease or weapon_fire events). */
 void CS2F_RecoilApplyBatch(int client, int id, const char[] cls, int count, int shots, float dt)
 {
+    bool viewOnly = CS2F_ConfigPunchViewOnly(id);
     for (int i = 0; i < shots; i++)
     {
         g_iRecoilShot[client]++;
         int rawRow = CS2F_RecoilIndexToRow(g_fRecoilIndex[client]);
         int cycle = CS2F_ConfigPunchCycle(id);
-        int row = CS2F_PunchRowWrap(rawRow, count, cycle, g_bRecoilWrap);
+        int row;
+        if (viewOnly)
+        {
+            /* 1.0.81 view-only: the table rows are independent per-shot camera
+               impulses (CsViewPunchAngle samples), not a decaying aim index.
+               Cycle through the measured samples so the bolt-action kick keeps
+               its measured shot-to-shot variation instead of decaying to row 0. */
+            row = (g_iRecoilShot[client] - 1) % count;
+        }
+        else
+        {
+            row = CS2F_PunchRowWrap(rawRow, count, cycle, g_bRecoilWrap);
+        }
         if (g_bRecoilLog)
         {
-            LogRecoil("M5-CYCLE client=%d weapon=%s shot=%d raw_row=%d row=%d count=%d cycle=%d wrap=%d",
+            LogRecoil("M5-CYCLE client=%d weapon=%s shot=%d raw_row=%d row=%d count=%d cycle=%d wrap=%d viewonly=%d",
                       client, cls, g_iRecoilShot[client], rawRow, row, count, cycle,
-                      g_bRecoilWrap ? 1 : 0);
+                      g_bRecoilWrap ? 1 : 0, viewOnly ? 1 : 0);
         }
         CS2F_RecoilApply(client, id, cls, g_iRecoilShot[client], row, count, dt);
         g_fRecoilIndex[client] += 1.0;
@@ -467,26 +634,36 @@ void CS2F_RecoilApply(int client, int id, const char[] cls, int shot, int row, i
     float vec[3];
     vec[0] = CS2F_RecoilScale(pitch, g_fRecoilScale);
     vec[1] = CS2F_RecoilScale(yaw, g_fRecoilScale);
-    if (g_bRecoilCurve)
+    if (CS2F_ConfigPunchViewOnly(id))
     {
-        vec[0] = CS2F_RecoilCurveCompensate(vec[0], dt, g_fRecoilCurveK, g_fRecoilCurveR, g_fRecoilCurveMin);
-        vec[1] = CS2F_RecoilCurveCompensate(vec[1], dt, g_fRecoilCurveK, g_fRecoilCurveR, g_fRecoilCurveMin);
+        /* 1.0.81 view-only: the table IS the camera kick in degrees
+           (CsViewPunchAngle), so it is written as-is (times recoil_scale).  No
+           curve pre-emphasis and no view_scale: the CS2 preset's camera anchor
+           (1.6) belongs to the aim-punch split, not to this measured impulse. */
     }
-    /* TV-24 / TV-81: camera(view) channel, applied LAST and unconditionally.  At the
-       neutral 1.0 this multiply is an exact IEEE identity, so the legacy matched write
-       is bit-identical.  0.055 is EXPERIMENTAL: TV-81 measured that CS2's view punch is
-       a per-shot impulse accumulator (~1.2-1.6 deg, 18/s decay), not 0.055x this
-       cumulative aim, and L4D2's client-visible decals follow this camera field. */
-    vec[0] = CS2F_RecoilViewApply(vec[0], g_fRecoilViewScale);
-    vec[1] = CS2F_RecoilViewApply(vec[1], g_fRecoilViewScale);
+    else
+    {
+        if (g_bRecoilCurve)
+        {
+            vec[0] = CS2F_RecoilCurveCompensate(vec[0], dt, g_fRecoilCurveK, g_fRecoilCurveR, g_fRecoilCurveMin);
+            vec[1] = CS2F_RecoilCurveCompensate(vec[1], dt, g_fRecoilCurveK, g_fRecoilCurveR, g_fRecoilCurveMin);
+        }
+        /* TV-24 / TV-81: camera(view) channel, applied LAST and unconditionally.  At the
+           neutral 1.0 this multiply is an exact IEEE identity, so the legacy matched write
+           is bit-identical.  0.055 is EXPERIMENTAL: TV-81 measured that CS2's view punch is
+           a per-shot impulse accumulator (~1.2-1.6 deg, 18/s decay), not 0.055x this
+           cumulative aim, and L4D2's client-visible decals follow this camera field. */
+        vec[0] = CS2F_RecoilViewApply(vec[0], g_fRecoilViewScale);
+        vec[1] = CS2F_RecoilViewApply(vec[1], g_fRecoilViewScale);
+    }
     vec[2] = 0.0;
 
-    SetEntDataVector(client, CS2F_PUNCH_OFFSET, vec, true);
+    CS2F_PunchWrite(client, vec);
 
     if (g_bRecoilLog)
     {
         float back[3];
-        GetEntDataVector(client, CS2F_PUNCH_OFFSET, back);
+        CS2F_PunchRead(client, back);
         LogRecoil("M5-INDEX client=%d shot=%d index=%.5f row=%d dt=%.4f",
                   client, shot, g_fRecoilIndex[client], row, dt);
         LogRecoil("M5-WRITE client=%d weapon=%s shot=%d row=%d tx=%.6f ty=%.6f rx=%.6f ry=%.6f",
@@ -630,12 +807,15 @@ int CS2F_RecoilWrapSelfTest(char[] report, int maxlen)
     }
 
     checks++;
-    /* every punch table must declare the same 64-row steady cycle */
+    /* every punch table must declare either the 64-row steady cycle or none.
+       cycle = 0 is a single-segment measured table (no wrap): a weapon whose
+       recoil never settles into a 64-shot limit cycle (e.g. Deagle, docs/82
+       host13 run) keeps its transient rows only and stops past the table. */
     for (int i = 1; i <= CS2F_ConfigWeaponCount(); i++)
     {
         if (CS2F_ConfigPunchCount(i) <= 0)
             continue;
-        if (CS2F_ConfigPunchCycle(i) != 64)
+        if (CS2F_ConfigPunchCycle(i) != 0 && CS2F_ConfigPunchCycle(i) != 64)
         {
             fails++;
             StrCat(detail, sizeof(detail), "cycle_value ");

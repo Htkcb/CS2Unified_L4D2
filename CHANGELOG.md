@@ -7,6 +7,27 @@
 上游版本见 `src\cs2unified.sp` 的 `CS2U_VERSION` 与启动日志
 `[CS2Unified] LOAD version=<cs2u> feel=<cs2feel> movement=<cs2movement>`。
 
+## [1.0.82] - 2026-12-15
+
+首次将公开镜像从 1.0.17 同步到开发线的 1.0.82 快照。1.0.18–1.0.81 的逐条内部记录不进入公开历史；以下是面向使用者的合并说明。
+
+### Changed
+
+- **三个插件同批部署**：`cs2feel.smx`（cs2feel 0.5.7-m11）、`cs2movement.smx`（cs2movement 0.5.9 + CS 1.6 模型）、`cs2unified.smx`（管理面）。管理面不再内嵌引擎源码；任一层缺失只降级对应层，状态页会说明原因。三件必须同版本安装。
+- **配置改为 schema 2**：只保留 `settings` 与 `env`；旧文件的 `presets` 段只兼容读取。**预设机制已移除**，不再有 `cs2_full` / `cs2_tracer` 等批处理预设；逐项调参并在写入时持久化。
+- **受管参数 59 项**，覆盖手感、移动、受伤减速、水面减速、cs1.6 模型和小跳/连跳辅助开关。
+- **菜单整理为 8 个上下文**：移动源（cs2 / cs1.6 / 原版）在根页第一行；菜单全双语，参数行内循环，改为即时写盘。具体页面结构以 `configs/cs2unified/menu.cfg` 为准。
+- **新增 CS 1.6 移动模型**（`cs16movement_*`）与独立武器速度表 `configs/cs16movement_weapons.cfg`；原 `cs2movement_weapons.cfg` 仍管理 CS2 移动档。
+- **手感数据层扩充**：`configs/cs2feel/weapons.cfg` 与 `ballistics_sampling.cfg` 扩到 13 个只读采样配置；`punch_sequences.cfg` 增加多把武器的采样表（以文件内注释为准）。
+- **客户端组件改为可选原生模块**：`client/bin/cs2u_client.dll` 与 `cs2u_launch.exe`；它只修正客户端预测开火的 punch，使分离档下的弹孔跟随服务器弹道。不安装时服务器功能不变，只是客户端弹孔仍按原版方式绘制。旧的 Left4Neko 配置已移出。
+- **公开构建/验收流程**：`tools\build.ps1` 一次编译三个插件；`tools\verify.ps1` 执行 349 项静态检查；新增 `tools\scan_sensitive.ps1` 敏感信息扫描与静态 `tools\ci.ps1`；源码以提交的快照为准，不再依赖同级私有上游目录。
+
+### Fixed / Security
+
+- 公开版本移除了内部文档、测试证据、真实主机地址、SteamID、个人路径和 RCON 凭据文件引用；原先硬编码的部署/RCON 默认值改为显式参数或环境变量。
+- 构建产物、缓存、日志、部署备份与本地凭据文件已加入 `.gitignore`。
+- 许可与来源说明已更新（见 `NOTICE`）；项目作者确认 cs2feel 为其本人作品，并随本项目按 GPL-3.0 发布。
+
 ## [1.0.17] - 2026-11-08
 
 ### Changed

@@ -91,6 +91,18 @@ bool g_bWaterPropSend[MAXPLAYERS + 1];
 bool g_bWaterPropData[MAXPLAYERS + 1];
 bool g_bWaterNoPropLogged[MAXPLAYERS + 1];
 
+/* 1.0.19 -- air latch (docs/15 §Bug 2).  The depth is probed from
+ * m_nWaterLevel every tick, so leaving the water surface used to lift the
+ * factor back to 1.0 within one tick and the air move then kept that extra
+ * speed for the whole flight: measured on a real client, the cap flip-flops
+ * 203 <-> 230 (standing) and 69 <-> 78 (ducked) inside a single airborne
+ * window, i.e. +13% at ankle depth and +31% at waist depth.  While airborne
+ * the layer now reuses the last in-water level and re-probes on landing, so the
+ * wading penalty survives the jump instead of being refunded in mid-air. */
+int    g_iWaterAirLatch[MAXPLAYERS + 1];
+int    g_iWaterAirLocks = 0;          /* cap applications served by the latch */
+ConVar g_cvWaterAirLock = null;
+
 stock void CS2M_WaterSetup()
 {
     g_cvWaterEnable = CreateConVar("cs2movement_water_enable", "1",
@@ -99,6 +111,9 @@ stock void CS2M_WaterSetup()
     g_cvWaterSlowdown = CreateConVar("cs2movement_water_slowdown", "0.35",
         "How much eye-deep water costs, as a fraction of the weapon speed: factor = 1 - slowdown * level/3. 0.35 (shipped) = ankle 0.883 / waist 0.767 / eyes 0.650, i.e. AK 215 becomes 190 / 165 / 140 u/s. 0.0 = no effect even with enable 1. Requires cs2movement_water_enable 1 and weapon_speed_mode 1.",
         FCVAR_NOTIFY, true, 0.0, true, 0.8);
+    g_cvWaterAirLock = CreateConVar("cs2movement_water_air_lock", "1",
+        "Keep the wading penalty for the whole air phase. While a survivor is off the ground the layer reuses the last in-water depth instead of the instantaneous m_nWaterLevel, so jumping out of water no longer refunds the factor (0.883 ankle / 0.767 waist) mid-flight -- that refund was the 'jump feels like a boost while wading' report (docs/15 Bug 2; measured cap flip-flop 203<->230 and 69<->78 inside one airborne window). Re-probed on landing. 0 = old behaviour (factor follows the engine depth tick by tick).",
+        FCVAR_NOTIFY, true, 0.0, true, 1.0);
 
     /* Own command: the runtime answer to "is the prop there and what does the
      * curve look like" without needing a client in the water yet. */
@@ -190,6 +205,28 @@ stock float CS2M_WaterApply(int client, float speed)
         return speed;
 
     int level = CS2M_WaterLevel(client);
+
+    /* 1.0.19 air latch -- see the cvar description and docs/15 §Bug 2.
+     * Ground contact clears the memory (walking out of the water must stay
+     * instant); still in water while airborne (swimming, or a jump that keeps
+     * the feet under the surface) refreshes it; airborne AND dry reuses it. */
+    if (g_cvWaterAirLock != null && GetConVarBool(g_cvWaterAirLock))
+    {
+        if ((GetEntityFlags(client) & FL_ONGROUND) != 0)
+        {
+            g_iWaterAirLatch[client] = 0;
+        }
+        else if (level > 0)
+        {
+            g_iWaterAirLatch[client] = level;
+        }
+        else if (g_iWaterAirLatch[client] > 0)
+        {
+            level = g_iWaterAirLatch[client];
+            g_iWaterAirLocks++;
+        }
+    }
+
     if (level <= 0)
     {
         g_bWaterInWater[client] = false;
@@ -232,6 +269,7 @@ stock void CS2M_WaterResetClient(int client)
     if (client < 1 || client > MaxClients)
         return;
     g_bWaterInWater[client] = false;
+    g_iWaterAirLatch[client] = 0;
     g_bWaterPropKnown[client] = false;
     g_bWaterPropSend[client] = false;
     g_bWaterPropData[client] = false;
@@ -252,6 +290,10 @@ stock void CS2M_WaterStatus(int client)
         CS2M_WaterEnabled() ? 1 : 0,
         g_iWaterCaps, g_iWaterLastClient, g_iWaterLastLevel,
         g_fWaterLastBase, g_fWaterLastApplied, g_fWaterLastFactor);
+
+    ReplyToCommand(client,
+        "[CS2Movement]   water air_lock=%d locks=%d (air phase keeps the last in-water depth; 0 = pre-1.0.19 refund behaviour, docs/15 Bug 2)",
+        (g_cvWaterAirLock != null) ? GetConVarInt(g_cvWaterAirLock) : -1, g_iWaterAirLocks);
 
     ReplyToCommand(client,
         "[CS2Movement]   water factors: dry=1.000 ankle=%.3f waist=%.3f eyes=%.3f (AK 215 -> %.0f / %.0f / %.0f)",

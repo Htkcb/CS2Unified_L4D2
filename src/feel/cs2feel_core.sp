@@ -35,12 +35,33 @@
 
 #include <sourcemod>
 #include <sdktools>
+/* [CS2Unified split] shared compile-time constants (CS2M_VERSION, CS2F_VERSION,
+ * model and state enums, physics-ready).  Guarded include: every entry and
+ * cs16movement_shared.sp include it too. */
+#include "cs2movement_constants.inc"
+/* [CS2Unified FEEL-CVAR] Cached engine cvar (review P1-3).
+ * TR-53 makes MOD-3 and MOD-5 choose their shot source per command from
+ * sv_infinite_ammo, which meant two FindConVar lookups per client per tick for a
+ * value that only changes when an admin types the cvar. The handle is looked up once
+ * and shared; a missing cvar still answers "not infinite", exactly like the
+ * `cv != null && cv.IntValue != 0` test it replaces. */
+ConVar g_cvFeelInfiniteAmmo = null;
+
+stock bool CS2F_InfiniteAmmo()
+{
+    if (g_cvFeelInfiniteAmmo == null)
+        g_cvFeelInfiniteAmmo = FindConVar("sv_infinite_ammo");
+    return (g_cvFeelInfiniteAmmo != null) && GetConVarInt(g_cvFeelInfiniteAmmo) != 0;
+}
 #include "cs2feel_config.sp"
 #include "cs2feel_spread.sp"
 #include "cs2feel_recoil.sp"
 #include "cs2feel_ballistics.sp"
 
-#define CS2F_VERSION                 "0.5.7-m11"
+/* [CS2Unified split] CS2F_VERSION lives in src\cs2movement_constants.inc now:
+ * the management layer prints it in its LOAD line and, once feel is its own
+ * smx, does not compile this file -- shared compile-time text is the only
+ * channel that keeps the two smx from drifting. */
 #define CS2F_GAMEDATA_NAME           "l4d2_cs2feel"
 #define CS2F_EXPECTED_SPREAD_OFFSET  6124   /* 0x17EC, IM-41 gamedata */
 #define CS2F_SIG_ERROR_LEN           192
@@ -517,6 +538,8 @@ void CS2F_VerifySignatures()
     g_aGunFire = Address_Null;
     g_aPlayerFire = Address_Null;
     g_aRateOfFire = Address_Null;
+    /* P0-1: drop any cached punch-site decision; the layer is re-probed below. */
+    CS2F_PunchSiteReset();
 
     if (g_hGameConf != null)
     {
@@ -557,6 +580,29 @@ void CS2F_VerifySignatures()
         return;
     }
     g_iSpreadOffset = offset;
+    g_iSpreadWriteOffset = offset;   /* P2-1: the write site's copy, see cs2feel_spread.sp */
+
+    /* P0-1 (docs\41 section 8): the punch offset is OPTIONAL, not fatal.  A stale
+       or garbled entry must not take the whole feel layer down with it, because this
+       field is recoverable: m_vecPunchAngle is a real netprop, so the site layer can
+       fall back to the engine's own datamap declaration (cs2feel_recoil.sp).  A wrong
+       number is worse than no number, so a mismatch is dropped rather than used. */
+    int punchOffset = GameConfGetOffset(g_hGameConf, "CS2Feel::PunchAngleOffset");
+    if (punchOffset < 0)
+    {
+        /* A MISSING entry is not a WRONG entry (docs\43 section 3, measured): the
+           site layer falls back to the netprop and still writes the right field, so
+           this must not share a log word with a typo -- an operator would go hunting
+           for a value that is not there. */
+        LogCore("PUNCH-SITE-NOENTRY gamedata has no PunchAngleOffset; the netprop channel will decide");
+    }
+    else if (punchOffset != CS2F_PUNCH_OFFSET_EXPECTED)
+    {
+        LogCore("PUNCH-OFFSET-UNEXPECTED got=%d expected=%d (netprop channel will decide)",
+                punchOffset, CS2F_PUNCH_OFFSET_EXPECTED);
+        punchOffset = -1;
+    }
+    CS2F_PunchSiteOf(punchOffset);
 
     Address readSite = GameConfGetAddress(g_hGameConf, "CS2Feel::GunSpreadReadSite");
     if (readSite == Address_Null)
@@ -732,6 +778,13 @@ void CS2F_PrintStatus(int client)
         CS2F_BallisticsYawEnabled() ? 1 : 0,
         CS2F_BallisticsLogEnabled() ? 1 : 0,
         CS2F_BallisticsCurveEnabled() ? 1 : 0);
+
+    /* P0-1: which channel writes m_vecPunchAngle, and whether it was verified.
+       0=none (recoil/ballistics off) 1=raw (gamedata == netprop)
+       2=net (they disagree, following the engine) 3=unchecked (no netprop entry) */
+    CS2F_Reply(client,
+        "[CS2Feel] PUNCHSITE site=%d offset=%d netprop=%d",
+        CS2F_PunchSite(), CS2F_PunchOffsetValue(), CS2F_PunchNetOffsetValue());
 
     float tickrate = 0.0;
     float interval = GetTickInterval();

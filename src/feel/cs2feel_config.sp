@@ -100,6 +100,7 @@ float g_fPunchVelPitch[CS2F_MAX_WEAPONS][CS2F_MAX_SHOTS];
 float g_fPunchVelYaw[CS2F_MAX_WEAPONS][CS2F_MAX_SHOTS];
 int   g_iPunchCount[CS2F_MAX_WEAPONS];
 int   g_iPunchCycle[CS2F_MAX_WEAPONS];   /* TR-49: 0 = no wrap; else period of the steady cycle */
+int   g_iPunchViewOnly[CS2F_MAX_WEAPONS]; /* 1 = table is CsViewPunchAngle (camera kick only; bullet offset cancels it) */
 
 StringMap g_hClassIndex = null;   /* l4d2 class -> 1-based weapon id */
 StringMap g_hSourceIndex = null;  /* cs2 source name -> 1-based weapon id */
@@ -126,6 +127,7 @@ float t_fPunchVelPitch[CS2F_MAX_WEAPONS][CS2F_MAX_SHOTS];
 float t_fPunchVelYaw[CS2F_MAX_WEAPONS][CS2F_MAX_SHOTS];
 int   t_iPunchCount[CS2F_MAX_WEAPONS];
 int   t_iPunchCycle[CS2F_MAX_WEAPONS];
+int   t_iPunchViewOnly[CS2F_MAX_WEAPONS];
 
 /* ---- small helpers ------------------------------------------------------- */
 
@@ -682,6 +684,7 @@ bool CS2F_ConfigLoadPunch(const char[] path)
     {
         t_iPunchCount[i] = 0;
         t_iPunchCycle[i] = 0;
+        t_iPunchViewOnly[i] = 0;
     }
 
     if (!FileExists(path))
@@ -792,6 +795,27 @@ bool CS2F_ConfigLoadPunch(const char[] path)
             }
         }
         t_iPunchCycle[id - 1] = cyc;
+
+        /* 1.0.81 view-only channel: the table stores the measured CS2 camera
+           kick (CPlayer_CameraServices.CsViewPunchAngle) instead of an aim-punch
+           sequence.  MOD-3 writes it as the camera field (without view_scale),
+           MOD-5 cancels it out of the bullet direction and the management layer
+           tells the client r = -1 for this player's view-only weapon. */
+        char voText[CS2F_CLASS_LEN];
+        int viewOnly = 0;
+        kv.GetString("view_only", voText, sizeof(voText), "");
+        if (voText[0] != '\0')
+        {
+            if (StrEqual(voText, "1") || StrEqual(voText, "true"))
+                viewOnly = 1;
+            else if (!StrEqual(voText, "0") && !StrEqual(voText, "false"))
+            {
+                CS2F_ConfigSetError("%s: %s.view_only must be 0 or 1", path, name);
+                ok = false;
+                break;
+            }
+        }
+        t_iPunchViewOnly[id - 1] = viewOnly;
 
         char list[4096];   /* v8/TR-49: 128 rows x ~10 chars per list */
         kv.GetString("pitch", list, sizeof(list), CS2F_MISSING_STR);
@@ -983,6 +1007,7 @@ bool CS2F_ConfigLoadAll()
     {
         g_iPunchCount[i] = t_iPunchCount[i];
         g_iPunchCycle[i] = t_iPunchCycle[i];
+        g_iPunchViewOnly[i] = t_iPunchViewOnly[i];
         for (int row = 0; row < t_iPunchCount[i]; row++)
         {
             g_fPunchPitch[i][row] = t_fPunchPitch[i][row];
@@ -1110,6 +1135,14 @@ int CS2F_ConfigPunchCycle(int id)
     if (!g_bConfigReady || id < 1 || id > g_iWeaponCount)
         return 0;
     return g_iPunchCycle[id - 1];
+}
+
+/* 1.0.81: 1 = the punch table is a camera-only (CsViewPunchAngle) impulse list. */
+bool CS2F_ConfigPunchViewOnly(int id)
+{
+    if (!g_bConfigReady || id < 1 || id > g_iWeaponCount)
+        return false;
+    return g_iPunchViewOnly[id - 1] != 0;
 }
 
 /**

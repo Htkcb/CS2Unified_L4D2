@@ -71,6 +71,35 @@ function Test-CfgEnv([string]$Key) { return ((Get-CfgText) -match ('"' + $Key + 
 
 function Get-ApplyCount { return @(Get-SmLogLines -Pattern 'ACTION env-apply').Count }
 
+# A fire-and-forget RCON write is hearsay: the request can go missing and the
+# script then asserts on a state nobody set.  On 2026-12-08 exactly that
+# happened once (one `env apply` round trip was dropped; six downstream checks
+# read as a feature bug).  Send, read back, retry -- a real regression still
+# fails the last attempt, and the attempt count is recorded in the report.
+function Set-AndVerify {
+    param([string]$Command, [scriptblock]$Verify, [string]$What = '', [int]$Attempts = 3)
+    for ($i = 1; $i -le $Attempts; $i++) {
+        Invoke-Rcon @($Command) | Out-Null
+        Start-Sleep -Milliseconds 400
+        if (& $Verify) { return $true }
+    }
+    Write-Host ("  WARN  {0}: still not verified after {1} attempt(s)" -f $What, $Attempts) -ForegroundColor Yellow
+    return $false
+}
+
+# preview + apply is a pair: apply is refused without a fresh preview, so a
+# retry resends both.  Returns the attempt count (1 = clean run).
+function Invoke-EnvAdapt64 {
+    param([int]$Attempts = 3)
+    for ($i = 1; $i -le $Attempts; $i++) {
+        Invoke-Rcon @('sm_cs2u_env preview') | Out-Null
+        Invoke-Rcon @('sm_cs2u_env apply') | Out-Null
+        Start-Sleep -Milliseconds 500
+        if ((Get-ProfileCvar) -eq '4') { return $i }
+    }
+    return $Attempts
+}
+
 $title = switch ($Phase) {
     'A'    { 'Environment adaptation runtime suite (64 Hz)' }
     'B'    { 'Environment adaptation runtime suite (30 Hz leg)' }
@@ -165,7 +194,8 @@ try {
         Add-TestCheck $suite 'env section is on disk with profile 4 and the adapted hz' `
             ((Test-CfgEnv 'spread_tick_profile') -and (Test-CfgEnv 'adapted_hz') -and `
              ((Get-CfgText) -match 'spread_tick_profile"\s*"4"'))
-        Add-TestCheck $suite 'the 39 managed values are still written by the same file' `
+        $managedExpected = Get-ExpectedManagedParamCount
+        Add-TestCheck $suite ("the {0} managed values are still written by the same file" -f $managedExpected) `
             ((Get-CfgText) -match '"cs2movement_air_jump_speed"')
 
         # 5. idempotent (E-7)
@@ -207,6 +237,58 @@ try {
         Add-TestCheck $suite 'an unknown menu row id is rejected' ($badRow -match '没有这一行')
     }
 
+    # ---- phase A tail (undo / second undo / re-apply) ------------------------
+    if ($Phase -ne 'B') {
+        $undo = Invoke-Rcon @('sm_cs2u_env undo')
+        Add-TestSection $suite '7. undo' $undo
+        Add-TestCheck $suite 'undo reports the restore' ($undo -match '已撤销上次适配')
+        Add-TestCheck $suite 'profile cvar is back to 0' ((Get-ProfileCvar) -eq '0') `
+            ("value={0}" -f (Get-ProfileCvar))
+        Add-TestCheck $suite 'env section is gone after undo' (-not (Test-CfgEnv 'spread_tick_profile'))
+        $undoAgain = Invoke-Rcon @('sm_cs2u_env undo')
+        Add-TestCheck $suite 'a second undo is refused (no snapshot)' `
+            ($undoAgain -match 'Undo refused: 没有可撤销的适配')
+
+        # -Phase Both: phase B needs a stored 64 Hz adaptation to be stale about,
+        # and the undo above just removed it.  Put one back on the running server.
+        if ($Phase -eq 'Both') {
+            # Every call below used to be fire-and-forget (`| Out-Null`).  On
+            # 2026-12-08 one `apply` round trip was dropped, the cvar never became
+            # 4, and the 30 Hz leg then compared against a state that had never
+            # been stored: six downstream checks read as "the feature is broken"
+            # when the truth was "one RCON request went missing" (docs\26 section
+            # 5: do not accept a command's silence as its success).  Each step is
+            # now read back, and a real regression still fails the last attempt.
+            $null = Set-AndVerify "sm_cvar $profileCvar 0" { (Get-ProfileCvar) -eq '0' } 'profile cvar 0'
+            # The 64 Hz plan never turns a feature ON (cs2u_env.sp:190, by
+            # design), and phase A's preset test reset both opt-ins to 0.  If
+            # they are left at 0 the 30 Hz plan has nothing to refuse and only
+            # reports the profile item -- so recreate "the user had them on at
+            # 64 Hz", which is the state that comparison is about.  Separate
+            # calls: a two-command request can come back half-answered.
+            $null = Set-AndVerify 'sm_cs2u_set cs2movement_air_jump_speed 1' { (Get-AirJump) -eq '1' } 'air_jump 1'
+            $null = Set-AndVerify 'sm_cs2u_set cs2movement_lowspeed_sustain 1' { (Get-Sustain) -eq '1' } 'sustain 1'
+            $adaptTries = Invoke-EnvAdapt64
+            Add-TestMeta $suite 're-adapt attempts' "$adaptTries"
+            Add-TestCheck $suite 're-adapts at 64 Hz for the 30 Hz comparison' `
+                ((Get-ProfileCvar) -eq '4') ("profile={0}" -f (Get-ProfileCvar))
+            # The 30 Hz leg reads these two from the saved settings block, so
+            # check the block itself here rather than inferring it later.
+            $cfgNow = Get-CfgText
+            $si = $cfgNow.IndexOf('"settings"')
+            $seg = if ($si -ge 0) { $cfgNow.Substring($si) } else { '' }
+            $mAj = [regex]::Match($seg, '"cs2movement_air_jump_speed"\s+"([^"]*)"')
+            $mUs = [regex]::Match($seg, '"cs2movement_lowspeed_sustain"\s+"([^"]*)"')
+            Add-TestSection $suite '8b. saved settings before the 30 Hz boot' `
+                ("air_jump={0} sustain={1} (settings block)" -f `
+                 $(if ($mAj.Success) { $mAj.Groups[1].Value } else { 'MISSING' }), `
+                 $(if ($mUs.Success) { $mUs.Groups[1].Value } else { 'MISSING' }))
+            Add-TestCheck $suite 'the saved table carries air_jump=1 into the 30 Hz leg' `
+                ($mAj.Success -and $mAj.Groups[1].Value -eq '1') `
+                ("settings air_jump={0}" -f $(if ($mAj.Success) { $mAj.Groups[1].Value } else { 'MISSING' }))
+        }
+    }
+
     # ---- phase B: 30 Hz -----------------------------------------------------
     # When run alone, prepare the "adapted at 64 Hz" state it needs to compare
     # against; otherwise phase A already left exactly that behind.
@@ -219,13 +301,13 @@ try {
             Stop-DsServer
             exit 2
         }
-        Invoke-Rcon @("sm_cvar $profileCvar 0") | Out-Null
-        Invoke-Rcon @('sm_cs2u_set cs2movement_air_jump_speed 1',
-                      'sm_cs2u_set cs2movement_lowspeed_sustain 1') | Out-Null
-        Invoke-Rcon @('sm_cs2u_env clear') | Out-Null
+        $null = Set-AndVerify "sm_cvar $profileCvar 0" { (Get-ProfileCvar) -eq '0' } 'prep: profile cvar 0'
         # Separate calls: a two-command request can come back half-answered.
-        Invoke-Rcon @('sm_cs2u_env preview') | Out-Null
-        Invoke-Rcon @('sm_cs2u_env apply') | Out-Null
+        $null = Set-AndVerify 'sm_cs2u_set cs2movement_air_jump_speed 1' { (Get-AirJump) -eq '1' } 'prep: air_jump 1'
+        $null = Set-AndVerify 'sm_cs2u_set cs2movement_lowspeed_sustain 1' { (Get-Sustain) -eq '1' } 'prep: sustain 1'
+        Invoke-Rcon @('sm_cs2u_env clear') | Out-Null
+        $prepTries = Invoke-EnvAdapt64
+        Add-TestMeta $suite 'prep re-adapt attempts' "$prepTries"
         Add-TestCheck $suite 'prep: a 64 Hz adaptation is stored' ((Get-ProfileCvar) -eq '4') `
             ("profile={0}" -f (Get-ProfileCvar))
     }
@@ -319,28 +401,6 @@ try {
             ("profile={0}" -f (Get-ProfileCvar))
     }
 
-    # ---- phase A tail (undo / second undo / re-apply) ------------------------
-    if ($Phase -ne 'B') {
-        $undo = Invoke-Rcon @('sm_cs2u_env undo')
-        Add-TestSection $suite '7. undo' $undo
-        Add-TestCheck $suite 'undo reports the restore' ($undo -match '已撤销上次适配')
-        Add-TestCheck $suite 'profile cvar is back to 0' ((Get-ProfileCvar) -eq '0') `
-            ("value={0}" -f (Get-ProfileCvar))
-        Add-TestCheck $suite 'env section is gone after undo' (-not (Test-CfgEnv 'spread_tick_profile'))
-        $undoAgain = Invoke-Rcon @('sm_cs2u_env undo')
-        Add-TestCheck $suite 'a second undo is refused (no snapshot)' `
-            ($undoAgain -match 'Undo refused: 没有可撤销的适配')
-
-        # -Phase Both: phase B needs a stored 64 Hz adaptation to be stale about,
-        # and the undo above just removed it.  Put one back on the running server.
-        if ($Phase -eq 'Both') {
-            Invoke-Rcon @("sm_cvar $profileCvar 0") | Out-Null
-            Invoke-Rcon @('sm_cs2u_env preview') | Out-Null
-            Invoke-Rcon @('sm_cs2u_env apply') | Out-Null
-            Add-TestCheck $suite 're-adapts at 64 Hz for the 30 Hz comparison' `
-                ((Get-ProfileCvar) -eq '4') ("profile={0}" -f (Get-ProfileCvar))
-        }
-    }
 
     $smErr = @(Get-DsLogLines -Pattern '\[SM\] (Error|Failed)|Failed to load' -Tail 600 -Last 10)
     Add-TestCheck $suite 'no SourceMod error during the run' ($smErr.Count -eq 0) (($smErr | Select-Object -First 3) -join ' | ')

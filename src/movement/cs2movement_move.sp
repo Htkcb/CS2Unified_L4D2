@@ -370,8 +370,8 @@ public Action Timer_MoveReassert(Handle timer)
         g_hReassertTimer = null;
         return Plugin_Stop;
     }
-    if (!GetConVarBool(FindConVar("cs2movement_enable")) ||
-        !GetConVarBool(FindConVar("cs2movement_apply_global")))
+    if (!CS2M_CvBool("cs2movement_enable") ||
+        !CS2M_CvBool("cs2movement_apply_global"))
     {
         g_hReassertTimer = null;
         return Plugin_Stop;
@@ -428,7 +428,7 @@ stock float CS2M_MoveWeaponSpeed(const char[] cls)
  */
 stock float CS2M_MoveEngineTarget(int client)
 {
-    if (GetConVarInt(FindConVar("cs2movement_weapon_speed_mode")) == 0)
+    if (CS2M_CvInt("cs2movement_weapon_speed_mode") == 0)
         return -1.0;
 
     char cls[64];
@@ -465,7 +465,7 @@ stock float CS2M_MoveEngineTarget(int client)
  */
 stock float CS2M_MoveDesiredMaxSpeed(int client, int buttons)
 {
-    if (GetConVarInt(FindConVar("cs2movement_weapon_speed_mode")) == 0)
+    if (CS2M_CvInt("cs2movement_weapon_speed_mode") == 0)
         return -1.0;
 
     char cls[64];
@@ -514,9 +514,9 @@ stock void CS2M_MoveApplyPlayerSpeed(int client, int buttons)
         return;
     }
 
-    if (!GetConVarBool(FindConVar("cs2movement_write_props")))
+    if (!CS2M_CvBool("cs2movement_write_props"))
         return;
-    if (!GetConVarBool(FindConVar("cs2movement_speed_enforce")))
+    if (!CS2M_CvBool("cs2movement_speed_enforce"))
         return;
 
     /* In engine mode the SetupMove hook owns the write; writing here as well
@@ -544,7 +544,7 @@ stock void CS2M_MoveApplyPlayerSpeed(int client, int buttons)
     g_fMoveLastAppliedSpeed[client] = actual;
     g_bMoveHasAppliedSpeed[client] = true;
 
-    if (GetConVarBool(FindConVar("cs2movement_debug")))
+    if (CS2M_CvBool("cs2movement_debug"))
         PrintToServer("[CS2Movement] SPEED-WRITE client=%d target=%.3f actual=%.3f", client, target, actual);
 }
 
@@ -556,10 +556,21 @@ stock void CS2M_MoveApplyPlayerSpeed(int client, int buttons)
  * which runs BEFORE CS2M_OnPlayerRunCmd. The working path hooks that function and
  * writes m_flMaxspeed just before the copy.
  *
- * DHooks cannot expose this detour's stack arguments (hParams is 0, "Invalid
- * Handle 0"), so the player cannot be identified from the call. Instead every
- * call refreshes EVERY player with that player's own target; the order is
- * irrelevant and the cost is O(N) per call.
+ * The player is a stack argument, and the "Invalid Handle 0" report that made
+ * that look impossible came from a callback declared (int pThis, DHookParam) on a
+ * detour created with ThisPointer_Ignore: the handle was read from the wrong
+ * place, it was never missing.
+ *
+ * Two corrections, both measured on the live bed (2026-12-10 night):
+ *   - With ThisPointer_Address the signature is (Address, DHookParam) and
+ *     DHookGetParam(hParams, 1) is the CBasePlayer*. That is the fast path.
+ *   - [this+4] is NOT the player on CPlayerMove. The crouch hooks in this file
+ *     read that offset on CGameMovement every tick, and the first version of this
+ *     patch generalised it -- the bed answered ENGINE-SETUPMOVE-SCAN. It is kept
+ *     as a second chance only, never as the primary.
+ * The old full sweep stays as the last resort, so a build that breaks both paths
+ * is slow rather than wrong. ENGINE-SETUPMOVE-ARG / -SELF / -SCAN name the path
+ * that ran, once each.
  *
  * Evidence: tests/engine_setupmove_runtime.md, tests/engine_remote_predict.md,
  * tests/engine_perplayer_runtime.md. Static chain: docs/07.
@@ -573,6 +584,13 @@ int   g_iEngineSpeedHits = 0;
  * engine itself parked m_flMaxspeed at ~0. */
 int   g_iEngineSpeedSkipDriven = 0;
 int   g_iEngineSpeedSkipLocked = 0;
+/* P1-2: which path the SetupMove callback took, per call.  Plain globals on
+ * purpose -- the managed parameter table is a published contract and must not
+ * grow for this.  arg = the CBasePlayer* argument (the fast path),
+ * self = [this+4] (kept as a second chance), scan = the pre-P1-2 full sweep. */
+int   g_iEngineSpeedArgHits = 0;
+int   g_iEngineSpeedSelfHits = 0;
+int   g_iEngineSpeedScanHits = 0;
 /* Which state triggered a "driven" skip:
  *   1 incap, 2 hanging ledge, 3 falling ledge, 4 hanging from tongue,
  *   10..14 this client is held (victim side),
@@ -594,13 +612,13 @@ stock bool CS2M_MoveEngineSpeedEnabled()
      * in CS2M_OnPluginStart and stays installed, so without this an `enable 0` server
      * kept writing m_flMaxspeed (measured 2026-10-30: AK stayed 215.00 with
      * enable 0 and only returned to 220.00 after the plugin was unloaded). */
-    if (!GetConVarBool(FindConVar("cs2movement_enable")))
+    if (!CS2M_CvBool("cs2movement_enable"))
         return false;
-    if (GetConVarInt(FindConVar("cs2movement_engine_speed")) == 0)
+    if (CS2M_CvInt("cs2movement_engine_speed") == 0)
         return false;
-    if (!GetConVarBool(FindConVar("cs2movement_write_props")))
+    if (!CS2M_CvBool("cs2movement_write_props"))
         return false;
-    return GetConVarBool(FindConVar("cs2movement_speed_enforce"));
+    return CS2M_CvBool("cs2movement_speed_enforce");
 }
 
 stock void CS2M_MoveSetupEngineSpeedHook()
@@ -612,7 +630,7 @@ stock void CS2M_MoveSetupEngineSpeedHook()
         return;
     }
 
-    g_hEngineSpeedDetour = DHookCreateDetour(Address_Null, CallConv_THISCALL, ReturnType_Void, ThisPointer_Ignore);
+    g_hEngineSpeedDetour = DHookCreateDetour(Address_Null, CallConv_THISCALL, ReturnType_Void, ThisPointer_Address);
     if (g_hEngineSpeedDetour == null ||
         !DHookSetFromConf(g_hEngineSpeedDetour, conf, SDKConf_Signature, "CS2M_SetupMove"))
     {
@@ -759,7 +777,38 @@ stock bool CS2M_MoveEngineDriven(int client)
     return CS2M_MoveEngineDrivenEx(client, reason);
 }
 
-public MRESReturn CS2M_MoveOnEngineSetupMove(int pThis, DHookParam hParams)
+/* Speed licence (docs\31 搂8.7h/搂8.7i): another movement model states the ceiling
+ * it needs.  It is applied in the SetupMove PRE-hook -- the only point ahead of
+ * the engine's own sampling of m_flMaxspeed (player_command.cpp:176) -- and the
+ * ducked half goes to mv+0x38, where the engine clamps a crouching player at its
+ * own 75 u/s. */
+float g_flSpeedLicence[MAXPLAYERS + 1];
+float g_flDuckLicence[MAXPLAYERS + 1];
+
+stock bool CS2M_MoveLicenceEnabled()
+{
+    if (!CS2M_CvBool("cs2movement_enable"))
+        return false;
+    if (!CS2M_CvBool("cs2movement_write_props"))
+        return false;
+    return CS2M_CvInt("cs2movement_speed_licence") != 0;
+}
+
+stock void CS2M_MoveSetSpeedLicence(int client, float speed, float duckSpeed = -1.0)
+{
+    if (client < 1 || client > MaxClients)
+        return;
+    if (speed < 0.0)
+        speed = 0.0;
+    if (speed > 2000.0)
+        speed = 2000.0;
+    if (duckSpeed > 2000.0)
+        duckSpeed = 2000.0;
+    g_flSpeedLicence[client] = speed;
+    g_flDuckLicence[client] = (duckSpeed >= 0.0) ? duckSpeed : speed;
+}
+
+public MRESReturn CS2M_MoveOnEngineSetupMove(Address pThis, DHookParam hParams)
 {
     g_iEngineSpeedHits++;
 
@@ -768,8 +817,91 @@ public MRESReturn CS2M_MoveOnEngineSetupMove(int pThis, DHookParam hParams)
 
     float now = GetGameTime();
 
+    /* P1-2: find the ONE client whose move is being set up, instead of refreshing
+     * all of them.  Two measured facts shaped this, in this order:
+     *
+     *   (a) [this+4] is NOT the player on CPlayerMove.  The first version of this
+     *       patch assumed it was -- the crouch hooks in this file read exactly that
+     *       offset on CGameMovement every tick -- and the live bed answered
+     *       ENGINE-SETUPMOVE-SCAN, i.e. the value never matched a client.  Same
+     *       offset, different class, different layout: do not generalise it.
+     *   (b) The old "hParams is 0 / Invalid Handle 0" note dates from a callback
+     *       declared (int pThis, DHookParam hParams) on a detour created with
+     *       ThisPointer_Ignore, so the handle was read from the wrong place.  With
+     *       ThisPointer_Address the signature is (Address, DHookParam) and
+     *       DHookGetParam(hParams, 1) is the first real argument, CBasePlayer*.
+     *
+     * So: argument first (correct by construction), [this+4] second (harmless if a
+     * future build ever moves the pointer there), full sweep last.  The sweep is
+     * what the code did before P1-2, so a build that breaks both fast paths runs at
+     * the old cost instead of capping nobody.  One log word per path says which. */
+    int self = 0;
+    int src = 0;
+    if (hParams != null)
+    {
+        Address playerArg = view_as<Address>(DHookGetParam(hParams, 1));
+        if (playerArg != Address_Null)
+            self = CS2M_MoveClientFromPlayerAddress(playerArg);
+        if (self > 0)
+            src = 1;
+    }
+    if (self == 0)
+    {
+        self = CS2M_MoveSetupMoveClient(pThis);
+        if (self > 0)
+            src = 2;
+    }
 
-    for (int i = 1; i <= MaxClients; i++)
+    if (src == 1)
+    {
+        if (g_iEngineSpeedArgHits == 0)
+            LogMessage("ENGINE-SETUPMOVE-ARG client=%d (SetupMove param 1)", self);
+        g_iEngineSpeedArgHits++;
+    }
+    else if (src == 2)
+    {
+        if (g_iEngineSpeedSelfHits == 0)
+            LogMessage("ENGINE-SETUPMOVE-SELF client=%d ([this+4])", self);
+        g_iEngineSpeedSelfHits++;
+    }
+    else
+    {
+        if (g_iEngineSpeedScanHits == 0)
+            LogMessage("ENGINE-SETUPMOVE-SCAN neither the argument nor [this+4] resolved; falling back to the full sweep");
+        g_iEngineSpeedScanHits++;
+    }
+
+    int lo = (self > 0) ? self : 1;
+    int hi = (self > 0) ? self : MaxClients;
+
+    /* P1-2b COVERAGE SWEEP (measured 2026-12-11, same bed, 1 human + 3 bots).
+     *
+     * Narrowing the loop to `self` is NOT the same set as the old sweep, and the
+     * difference is observable: with four clients online the per-slot diagnostic
+     * (cs2movement_debug 1, ENGINE-RC) showed slots 2 and 4 sitting at
+     * mfs_after=85 -- their weapon speed -- while slots 1 and 3 were at the 240.0
+     * ceiling. The full-sweep control arm, built from the same tree with only this
+     * loop widened, put all four at 240.0. So two clients never get written by
+     * their own SetupMove at all; the old code covered them purely by accident,
+     * because every call also refreshed everyone else.
+     *
+     * They are L4D2 bots that are standing still (vxy=0.0 in the same line), which is
+     * why "does this matter" needs the control arm rather than an argument: the
+     * ceiling they lose is not obviously consumed while they do not move. That is
+     * exactly the kind of difference that comes back as a bug report months later,
+     * so it is restored here instead of being explained away.
+     *
+     * Cost: one full sweep every 64 calls. The callback runs far more often than
+     * once per tick per client (measured 1287 calls/s on that bed), so a sweep lands
+     * every few tens of milliseconds -- and the other 63 calls stay O(1). */
+    if (self > 0 && (g_iEngineSpeedHits & 0x3F) == 0)
+    {
+        lo = 1;
+        hi = MaxClients;
+    }
+
+
+    for (int i = lo; i <= hi; i++)
     {
         if (!IsClientInGame(i) || !IsPlayerAlive(i))
             continue;
@@ -796,7 +928,7 @@ public MRESReturn CS2M_MoveOnEngineSetupMove(int pThis, DHookParam hParams)
             float computed = CS2M_MoveEngineTarget(i);
 
             if (g_fEngineSpeedTarget[i] != computed &&
-                GetConVarBool(FindConVar("cs2movement_debug")))
+                CS2M_CvBool("cs2movement_debug"))
             {
                 char cls[64];
                 cls[0] = '\0';
@@ -812,6 +944,9 @@ public MRESReturn CS2M_MoveOnEngineSetupMove(int pThis, DHookParam hParams)
         }
 
         float target = g_fEngineSpeedTarget[i];
+
+        if (CS2M_MoveLicenceEnabled() && g_flSpeedLicence[i] > 0.0)
+            target = g_flSpeedLicence[i];
         g_fEngineSpeedMfsBefore[i] = -1.0;
         if (HasEntProp(i, Prop_Data, "m_flMaxspeed"))
             g_fEngineSpeedMfsBefore[i] = GetEntPropFloat(i, Prop_Data, "m_flMaxspeed");
@@ -839,13 +974,27 @@ public MRESReturn CS2M_MoveOnEngineSetupMove(int pThis, DHookParam hParams)
         }
 
         if (target > 0.0)
+        {
+            /* P1-2 acceptance (docs/45 section 2.5): which slot receives which value,
+             * recorded at the write, throttled to once per 2 s per slot. Only fires
+             * when a licence is in force, so a normal server never sees it. */
+            static float s_fLicLast[MAXPLAYERS + 1];
+            if (CS2M_MoveLicenceEnabled() && g_flSpeedLicence[i] > 0.0
+                && CS2M_CvBool("cs2movement_debug")
+                && (now - s_fLicLast[i]) >= 2.0)
+            {
+                s_fLicLast[i] = now;
+                PrintToServer("[CS2Movement] LICENCE-WRITE slot=%d value=%.1f engine_target=%.1f",
+                              i, target, g_fEngineSpeedTarget[i]);
+            }
             CS2M_MoveSetMaxspeed(i, target);
+        }
     }
 
     /* Post-write diagnostic: the engine writes its own value earlier in the
      * tick, so the interesting question is whether OUR value survives at hook
      * exit. One line per slot every 2 s. */
-    if (GetConVarBool(FindConVar("cs2movement_debug")))
+    if (CS2M_CvBool("cs2movement_debug"))
     {
         for (int d = 1; d <= MaxClients; d++)
         {
@@ -990,7 +1139,7 @@ stock void CS2M_SlideReset(int client)
 
 stock bool CS2M_MoveCrouchSlideEnabled()
 {
-    return (GetConVarInt(FindConVar("cs2movement_crouch_slide")) != 0);
+    return (CS2M_CvInt("cs2movement_crouch_slide") != 0);
 }
 
 
@@ -998,15 +1147,15 @@ stock bool CS2M_MoveDuckSpeedEnabled()
 {
     if (!g_bCheckParamsReady)
         return false;
-    if (!GetConVarBool(FindConVar("cs2movement_enable")))
+    if (!CS2M_CvBool("cs2movement_enable"))
         return false;
-    if (GetConVarInt(FindConVar("cs2movement_duck_speed")) == 0)
+    if (CS2M_CvInt("cs2movement_duck_speed") == 0)
         return false;
-    if (GetConVarInt(FindConVar("cs2movement_weapon_speed_mode")) == 0)
+    if (CS2M_CvInt("cs2movement_weapon_speed_mode") == 0)
         return false;
-    if (!GetConVarBool(FindConVar("cs2movement_write_props")))
+    if (!CS2M_CvBool("cs2movement_write_props"))
         return false;
-    return GetConVarBool(FindConVar("cs2movement_speed_enforce"));
+    return CS2M_CvBool("cs2movement_speed_enforce");
 }
 
 /** True only when a duck press can actually start a slide.
@@ -1029,7 +1178,7 @@ stock bool CS2M_MoveCrouchSlideClientEnabled()
 {
     if (g_cvSurvivorCrouchSpeed == null)
         return false;
-    if (!GetConVarBool(FindConVar("cs2movement_crouch_slide_client")))
+    if (!CS2M_CvBool("cs2movement_crouch_slide_client"))
         return false;
     return CS2M_MoveCrouchSlideReady();
 }
@@ -1161,7 +1310,7 @@ stock void CS2M_MoveSlideClientStatus(char[] out, int maxlen)
         return;
     }
     Format(out, maxlen, "client_slide=%d cvar_now=%.2f base=%.2f",
-           GetConVarInt(FindConVar("cs2movement_crouch_slide_client")),
+           CS2M_CvInt("cs2movement_crouch_slide_client"),
            GetConVarFloat(g_cvSurvivorCrouchSpeed), g_fSlideClientBase);
 }
 
@@ -1185,9 +1334,9 @@ stock void CS2M_MoveCheckSlideReadiness(const char[] where)
     ConVar modeCv = FindConVar("cs2movement_weapon_speed_mode");
     int duck = (duckCv == null) ? -1 : GetConVarInt(duckCv);
     int mode = (modeCv == null) ? -1 : GetConVarInt(modeCv);
-    int enable = GetConVarInt(FindConVar("cs2movement_enable"));
-    int writeProps = GetConVarInt(FindConVar("cs2movement_write_props"));
-    int speedEnforce = GetConVarInt(FindConVar("cs2movement_speed_enforce"));
+    int enable = CS2M_CvInt("cs2movement_enable");
+    int writeProps = CS2M_CvInt("cs2movement_write_props");
+    int speedEnforce = CS2M_CvInt("cs2movement_speed_enforce");
 
     LogMessage("crouch_slide: ON but the duck layer is not armed; slides will not start (where=%s hook=%d enable=%d duck_speed=%d weapon_speed_mode=%d write_props=%d speed_enforce=%d)",
                where, g_bCheckParamsReady ? 1 : 0, enable, duck, mode,
@@ -1218,6 +1367,14 @@ stock void CS2M_MoveSetupDuckSpeedHook()
 
     /* No stack parameters: this is a void __thiscall(void) and the whole
      * decision is read from [this+4] (player) and [this+8] (CMoveData). */
+    if (!DHookEnableDetour(g_hCheckParamsDetour, false, CS2M_MoveOnCheckParamsPre))
+    {
+        LogMessage("duck_pre: CheckParameters pre-hook install failed; duck ceiling stays on mv+0x38");
+        CloseHandle(conf);
+        g_hCheckParamsDetour = null;
+        return;
+    }
+
     if (!DHookEnableDetour(g_hCheckParamsDetour, true, CS2M_MoveOnCheckParamsPost))
     {
         LogMessage("duck_speed: CheckParameters detour install failed; staying disabled");
@@ -1236,6 +1393,7 @@ stock void CS2M_MoveShutdownDuckSpeedHook()
     if (g_hCheckParamsDetour != null)
     {
         DHookDisableDetour(g_hCheckParamsDetour, true, CS2M_MoveOnCheckParamsPost);
+        DHookDisableDetour(g_hCheckParamsDetour, false, CS2M_MoveOnCheckParamsPre);
         g_hCheckParamsDetour = null;
     }
     g_bCheckParamsReady = false;
@@ -1255,14 +1413,45 @@ stock int CS2M_MoveClientFromPlayerAddress(Address playerAddr)
     if (playerAddr == Address_Null)
         return 0;
     int want = view_as<int>(playerAddr);
+
+    /* Pass 1: integers only. This is the steady state -- every in-game slot has a
+       cached address (PutInServer fills it, disconnect clears it), so a hit here
+       costs no native calls at all. */
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (g_iPlayerAddr[i] == want)
+            return i;
+    }
+
+    /* Pass 2: repair. Only a slot that missed the cache pays GetEntityAddress, and
+       the value is written back so the next call stays in pass 1. */
     for (int i = 1; i <= MaxClients; i++)
     {
         if (!IsClientInGame(i))
             continue;
-        if (g_iPlayerAddr[i] == want || view_as<int>(GetEntityAddress(i)) == want)
+        int addr = view_as<int>(GetEntityAddress(i));
+        if (addr == 0)
+            continue;
+        g_iPlayerAddr[i] = addr;
+        if (addr == want)
             return i;
     }
     return 0;
+}
+
+/**
+ * P1-2: the client whose move CPlayerMove is setting up right now, or 0 when the
+ * [this+4] contract does not hold on this build. 0 makes the caller fall back to
+ * the old sweep, so this is a fast path, never a correctness dependency.
+ */
+stock int CS2M_MoveSetupMoveClient(Address pThis)
+{
+    if (pThis == Address_Null)
+        return 0;
+    int playerAddr = LoadFromAddress(pThis + view_as<Address>(4), NumberType_Int32);
+    if (playerAddr == 0)
+        return 0;
+    return CS2M_MoveClientFromPlayerAddress(view_as<Address>(playerAddr));
 }
 
 stock float CS2M_MoveLoadFloat(Address addr)
@@ -1275,11 +1464,100 @@ stock void CS2M_MoveStoreFloat(Address addr, float value)
     StoreToAddress(addr, view_as<int>(value), NumberType_Int32);
 }
 
+/* docs\38 §6.1: duck ceiling on the field the engine itself writes (CMoveData+0x3C),
+ * stated BEFORE its MIN(0x3C,0x38) and before it multiplies by surface / constraint /
+ * velocity-modifier.  cs2movement_duck_pre 1 = this path; 0 = the shipped post-0x38
+ * write in the POST callback (unchanged).  Flat ground, no constraint, no injury gives
+ * factors of 1.0, so the two paths must agree there -- that is the A/B acceptance. */
+int g_iDuckPreWrites = 0;
+
+/* docs\38 6.1: the whole licence (standing AND ducked) on mv+0x3C in the PRE hook.
+ * cs2movement_licence_pre 1 = this path; 0 = shipped behaviour.  duck_pre is still
+ * honoured (either switch turns the PRE path on), because the duck half was measured
+ * on its own first (docs\40) and that result must not be invalidated by this pass. */
+int g_iLicencePreWrites = 0;
+int g_iLicencePreWalkSkips = 0;
+int g_iLicencePreDuckSpeedWarned = 0;
+
+stock bool CS2M_MoveLicencePreOn()
+{
+    if (!CS2M_CvBool("cs2movement_enable"))
+        return false;
+    static ConVar cvLicPre = null;
+    if (cvLicPre == null)
+        cvLicPre = FindConVar("cs2movement_licence_pre");
+    return (cvLicPre != null) && GetConVarBool(cvLicPre);
+}
+
+stock bool CS2M_MoveLicencePreEnabled()
+{
+    return CS2M_MoveLicencePreOn() || CS2M_MoveDuckPreEnabled();
+}
+stock bool CS2M_MoveDuckPreEnabled()
+{
+    if (!CS2M_CvBool("cs2movement_enable"))
+        return false;
+    static ConVar cvDuckPre = null;
+    if (cvDuckPre == null)
+        cvDuckPre = FindConVar("cs2movement_duck_pre");
+    return (cvDuckPre != null) && GetConVarBool(cvDuckPre);
+}
+
+public MRESReturn CS2M_MoveOnCheckParamsPre(Address pThis)
+{
+    if (!CS2M_MoveLicencePreEnabled())
+        return MRES_Ignored;
+    if (pThis == Address_Null)
+        return MRES_Ignored;
+
+    int playerAddr = LoadFromAddress(pThis + view_as<Address>(4), NumberType_Int32);
+    int mv = LoadFromAddress(pThis + view_as<Address>(8), NumberType_Int32);
+    if (playerAddr == 0 || mv == 0)
+        return MRES_Ignored;
+
+    int client = CS2M_MoveClientFromPlayerAddress(view_as<Address>(playerAddr));
+    if (client < 1 || !CS2M_IsSurvivor(client))
+        return MRES_Ignored;
+
+    /* docs\38 3.3: terror's CheckParameters writes mv+0x3C = 100.0 BEFORE SpeedCalc
+     * when IN_SPEED (the walk key) is held.  That is a real limit, not a ceiling this
+     * model owns, so the licence stands down instead of overriding the walk key. */
+    if ((LoadFromAddress(view_as<Address>(mv) + view_as<Address>(0x24), NumberType_Int32) & 0x00020000) != 0)
+    {
+        g_iLicencePreWalkSkips++;
+        return MRES_Ignored;
+    }
+
+    if (!CS2M_MoveLicenceEnabled())
+        return MRES_Ignored;
+
+    /* One concept, one field: the ducked ceiling while crouching, the standing one
+     * otherwise.  Both were stated on two different fields before this pass. */
+    bool ducking = (GetEntityFlags(client) & FL_DUCKING) != 0;
+    float ceiling = ducking ? g_flDuckLicence[client] : g_flSpeedLicence[client];
+    if (ceiling <= 0.0)
+        return MRES_Ignored;
+
+    /* The CS2 crouch-speed layer writes mv+0x38 itself; with this path on, that is two
+     * writers on one field.  Say so once instead of letting them argue every tick. */
+    if (ducking && CS2M_MoveDuckSpeedEnabled() && g_iLicencePreDuckSpeedWarned == 0)
+    {
+        g_iLicencePreDuckSpeedWarned = 1;
+        LogMessage("licence_pre: cs2movement_duck_speed is ON and writes mv+0x38 itself; the duck licence is stated on mv+0x3C, so the bench configuration for this path is duck_speed 0");
+    }
+
+    CS2M_MoveStoreFloat(view_as<Address>(mv) + view_as<Address>(0x3c), ceiling);
+    g_iLicencePreWrites++;
+    g_iDuckPreWrites++;
+    return MRES_Ignored;
+}
+
 public MRESReturn CS2M_MoveOnCheckParamsPost(Address pThis)
 {
     g_iCheckParamsHits++;
 
-    if (!CS2M_MoveDuckSpeedEnabled())
+    bool duckSpeed = CS2M_MoveDuckSpeedEnabled();
+    if (!duckSpeed && !CS2M_MoveLicenceEnabled())
         return MRES_Ignored;
 
     Address base = view_as<Address>(pThis);
@@ -1295,6 +1573,13 @@ public MRESReturn CS2M_MoveOnCheckParamsPost(Address pThis)
 
     int client = CS2M_MoveClientFromPlayerAddress(view_as<Address>(playerAddr));
     if (client == 0)
+        return MRES_Ignored;
+
+    if (!CS2M_MoveLicencePreEnabled() && CS2M_MoveLicenceEnabled() && g_flDuckLicence[client] > 0.0
+        && (GetEntityFlags(client) & FL_DUCKING) != 0)
+        CS2M_MoveStoreFloat(view_as<Address>(mv) + view_as<Address>(0x38), g_flDuckLicence[client]);
+
+    if (!duckSpeed)
         return MRES_Ignored;
     if (!CS2M_IsSurvivor(client))
     {
@@ -1339,7 +1624,7 @@ public MRESReturn CS2M_MoveOnCheckParamsPost(Address pThis)
      * on it. */
     bool airRun = false;
     if ((GetEntityFlags(client) & FL_ONGROUND) == 0 && !g_bMoveDuckHeld[client])
-        airRun = (GetConVarInt(FindConVar("cs2movement_air_jump_speed")) != 0);
+        airRun = (CS2M_CvInt("cs2movement_air_jump_speed") != 0);
 
     float target;
     if (airRun)
@@ -1406,7 +1691,7 @@ public MRESReturn CS2M_MoveOnCheckParamsPost(Address pThis)
     g_fDuckLastOrig = orig;
     g_iDuckCapWrites++;
 
-    if (GetConVarBool(FindConVar("cs2movement_debug")))
+    if (CS2M_CvBool("cs2movement_debug"))
     {
         /* Debug-only readback: after the write, what did the engine actually
          * see for this move (mv+0x38 / mv+0x3C / move length) and what is the
@@ -1520,13 +1805,13 @@ stock bool CS2M_MoveSustainEnabled()
 {
     if (!g_bFrictionReady || g_cvLowSpeedSustain == null)
         return false;
-    if (!GetConVarBool(FindConVar("cs2movement_enable")))
+    if (!CS2M_CvBool("cs2movement_enable"))
         return false;
     if (GetConVarInt(g_cvLowSpeedSustain) == 0)
         return false;
-    if (!GetConVarBool(FindConVar("cs2movement_write_props")))
+    if (!CS2M_CvBool("cs2movement_write_props"))
         return false;
-    return GetConVarBool(FindConVar("cs2movement_speed_enforce"));
+    return CS2M_CvBool("cs2movement_speed_enforce");
 }
 
 stock void CS2M_MoveSetupSustainHook()
@@ -1748,7 +2033,7 @@ stock void CS2M_MoveApplyCrouchSlide(int playerAddr, Address mvA, float pre,
     }
     CS2M_MoveUpdateClientSlide(false);
 
-    if (GetConVarBool(FindConVar("cs2movement_debug")))
+    if (CS2M_CvBool("cs2movement_debug"))
         PrintToServer("[CS2Movement] SLIDE client=%d v0=%.2f t=%.3f ceil=%.2f duck=%.2f k=%.2f",
                       client, g_fSlideV0[client], g_fSlideElapsed[client], ceilSpeed,
                       duckTarget, k);
@@ -1837,11 +2122,34 @@ public MRESReturn CS2M_MoveOnFrictionPost(Address pThis)
     float A = (g_cvSVAccelerate != null)   ? GetConVarFloat(g_cvSVAccelerate)   : 0.0;
     if (F <= 0.0 || A <= 0.0)                    { g_iSustainReject[7]++;  return MRES_Ignored; }
 
-    /* At or above the sustainability threshold the stock model already holds
-     * the wishspeed, so leave vanilla physics completely untouched.  This is
-     * what keeps the shipped defaults (duck_speed_min 76.0, i.e. wishspeed 76)
-     * bit-identical to 0.4.2: 76 > 75.636, so this hook never acts. */
-    if (S > 0.0 && wishspeed >= (S * F / A))     { g_iSustainReject[8]++;  return MRES_Ignored; }
+    /* 0.5.3 -- the old blanket rejection ("at or above the threshold the stock
+     * model already holds the wishspeed") is only true at equilibrium.  On a
+     * crouch start from standstill the friction drop (floored by sv_stopspeed:
+     * 80 * 5.2 / 64 = 6.5 u/s per tick) barely loses to Accelerate's
+     * 5.5 * 76 / 64 = 6.53, so the ramp-up converges at ~0.03 u/s per tick --
+     * tens of seconds of crawl (owner report 2026-11-30, analysis in
+     * CS2Unified docs/15).  Ducked players, whose wishspeed is the duck target
+     * floored at duck_speed_min = 76 -- just 0.36 above the threshold -- keep
+     * the sustain active while ducked.  Standing players keep the old
+     * bit-identical behaviour: their wishspeed is the run target (>= 140), and
+     * the correction formula would fight normal ground acceleration there.
+     * Crouch-slide motion is excluded so the slide curve is untouched: while a
+     * slide is active the sustain would double-correct the same velocity (the
+     * slide post-hook already restores it exactly), and while pending the
+     * speeds involved are far above floorSpeed anyway. */
+    if (S > 0.0 && wishspeed >= (S * F / A))
+    {
+        bool duckSustain = false;
+        int gateClient = CS2M_MoveClientFromPlayerAddress(view_as<Address>(playerAddr));
+        if (gateClient > 0 && gateClient <= MaxClients &&
+            (GetEntityFlags(gateClient) & FL_DUCKING) != 0 &&
+            !g_bSlideActive[gateClient] &&
+            !g_bSlidePending[gateClient])
+        {
+            duckSustain = true;
+        }
+        if (!duckSustain)                            { g_iSustainReject[8]++;  return MRES_Ignored; }
+    }
 
     float sf = CS2M_MoveLoadFloat(view_as<Address>(playerAddr) + view_as<Address>(0x2184));
     if (sf <= 0.0)                               { g_iSustainReject[9]++;  return MRES_Ignored; }
@@ -1873,7 +2181,7 @@ public MRESReturn CS2M_MoveOnFrictionPost(Address pThis)
     g_fSustainLastFloor = floorSpeed;
     g_fSustainLastGain = gain;
 
-    if (GetConVarBool(FindConVar("cs2movement_debug")))
+    if (CS2M_CvBool("cs2movement_debug"))
     {
         int client = CS2M_MoveClientFromPlayerAddress(view_as<Address>(playerAddr));
         g_iSustainLastClient = client;
@@ -1930,7 +2238,7 @@ stock void CS2M_MoveOnPlayerJump(int client)
     g_fMoveLastJump[client] = GetGameTime();
     g_iMoveJumps[client]++;
 
-    if (GetConVarBool(FindConVar("cs2movement_debug")))
+    if (CS2M_CvBool("cs2movement_debug"))
         PrintToServer("[CS2Movement] JUMP client=%d t=%.3f count=%d", client, g_fMoveLastJump[client], g_iMoveJumps[client]);
 }
 
@@ -1982,13 +2290,13 @@ stock void CS2M_MoveStage3OnRunCmd(int client, int &buttons, bool &changed,
         return;
     }
 
-    if (!GetConVarBool(FindConVar("cs2movement_write_props")))
+    if (!CS2M_CvBool("cs2movement_write_props"))
         return;
 
-    bool bhop = GetConVarBool(FindConVar("cs2movement_bhop_enable"));
-    bool landingEnforce = GetConVarBool(FindConVar("cs2movement_landing_enforce"));
-    bool jumpEnforce = GetConVarBool(FindConVar("cs2movement_jump_enforce"));
-    bool autobhop = GetConVarBool(FindConVar("cs2movement_autobhop"));
+    bool bhop = CS2M_CvBool("cs2movement_bhop_enable");
+    bool landingEnforce = CS2M_CvBool("cs2movement_landing_enforce");
+    bool jumpEnforce = CS2M_CvBool("cs2movement_jump_enforce");
+    bool autobhop = CS2M_CvBool("cs2movement_autobhop");
 
     if (!bhop && !landingEnforce && !jumpEnforce && !autobhop)
         return;
@@ -2012,7 +2320,7 @@ stock void CS2M_MoveStage3OnRunCmd(int client, int &buttons, bool &changed,
             buttons &= ~IN_JUMP;
             changed = true;
             g_iJumpBlocked[client]++;
-            if (GetConVarBool(FindConVar("cs2movement_debug")))
+            if (CS2M_CvBool("cs2movement_debug"))
                 PrintToServer("[CS2Movement] JUMP-BLOCK client=%d dt=%.4f spam=%.4f count=%d",
                               client, now - g_fLastJumpPress[client], spam, g_iJumpBlocked[client]);
         }
@@ -2086,7 +2394,7 @@ stock void CS2M_MoveStage3OnRunCmd(int client, int &buttons, bool &changed,
 
     g_bJumpHeld[client] = jumpDown;
 
-    if (GetConVarBool(FindConVar("cs2movement_debug")))
+    if (CS2M_CvBool("cs2movement_debug"))
         PrintToServer("[CS2Movement] STAGE3 client=%d ground=%d jump=%d v=(%.1f,%.1f,%.1f) blocked=%d window=%d caps=%d landw=%d jumpw=%d",
                       client, onGround ? 1 : 0, jumpDown ? 1 : 0, v[0], v[1], v[2],
                       g_iJumpBlocked[client], g_iBhopWindowHits[client], g_iBhopCaps[client],
@@ -2154,7 +2462,7 @@ stock void CS2M_MoveOnPlayerRunCmd(int client, int &buttons, bool &changed)
     g_bMoveWasOnGround[client] = onGround;
     g_iMoveLastButtons[client] = buttons;
 
-    if (!GetConVarBool(FindConVar("cs2movement_debug")))
+    if (!CS2M_CvBool("cs2movement_debug"))
         return;
 
     float v[3];
@@ -2190,7 +2498,7 @@ stock void CS2M_MoveStatus(int client)
 {
     ReplyToCommand(client, "[CS2Movement] MOVE global_applied=%d", g_bGlobalApplied ? 1 : 0);
     ReplyToCommand(client, "[CS2Movement]   engine_speed=%d hook_ready=%d calls=%d skip_driven=%d skip_locked=%d",
-                   GetConVarInt(FindConVar("cs2movement_engine_speed")),
+                   CS2M_CvInt("cs2movement_engine_speed"),
                    g_bEngineSpeedReady ? 1 : 0, g_iEngineSpeedHits,
                    g_iEngineSpeedSkipDriven, g_iEngineSpeedSkipLocked);
     char reasonBuf[192];
@@ -2205,22 +2513,22 @@ stock void CS2M_MoveStatus(int client)
         ReplyToCommand(client, "[CS2Movement]   engine_speed skips by reason:%s", reasonBuf);
     ReplyToCommand(client, "[CS2Movement]   non-survivor skips=%d", g_iSkipNotSurvivor);
     ReplyToCommand(client, "[CS2Movement]   duck_speed=%d hook_ready=%d hits=%d writes=%d last_orig=%.2f last_target=%.2f",
-                   GetConVarInt(FindConVar("cs2movement_duck_speed")),
+                   CS2M_CvInt("cs2movement_duck_speed"),
                    g_bCheckParamsReady ? 1 : 0, g_iCheckParamsHits, g_iDuckCapWrites,
                    g_fDuckLastOrig, g_fDuckLastTarget);
     char clientSlide[96];
     CS2M_MoveSlideClientStatus(clientSlide, sizeof(clientSlide));
     ReplyToCommand(client, "[CS2Movement]   crouch_slide=%d ready=%d duck_layer=%d hook=%d time=%.2f min_speed=%.1f starts=%d writes=%d last client=%d v0=%.2f ceil=%.2f %s",
-                   GetConVarInt(FindConVar("cs2movement_crouch_slide")),
+                   CS2M_CvInt("cs2movement_crouch_slide"),
                    CS2M_MoveCrouchSlideReady() ? 1 : 0,
                    CS2M_MoveDuckSpeedEnabled() ? 1 : 0,
                    g_bCheckParamsReady ? 1 : 0,
-                   GetConVarFloat(FindConVar("cs2movement_crouch_slide_time")),
-                   GetConVarFloat(FindConVar("cs2movement_crouch_slide_min_speed")),
+                   CS2M_CvFloat("cs2movement_crouch_slide_time"),
+                   CS2M_CvFloat("cs2movement_crouch_slide_min_speed"),
                    g_iSlideStarts, g_iSlideWrites, g_iSlideLastClient, g_fSlideLastV0, g_fSlideLastCeil,
                    clientSlide);
     ReplyToCommand(client, "[CS2Movement]   lowspeed_sustain=%d hook_ready=%d pre=%d post=%d writes=%d last client=%d wish=%.2f pre_v=%.2f post_v=%.2f floor=%.2f gain=%.2f",
-                   GetConVarInt(FindConVar("cs2movement_lowspeed_sustain")),
+                   CS2M_CvInt("cs2movement_lowspeed_sustain"),
                    g_bFrictionReady ? 1 : 0, g_iFrictionHits, g_iFrictionPostHits, g_iSustainWrites,
                    g_iSustainLastClient, g_fSustainLastWish, g_fSustainLastPre,
                    g_fSustainLastPost, g_fSustainLastFloor, g_fSustainLastGain);
@@ -2246,14 +2554,14 @@ stock void CS2M_MoveStatus(int client)
         ReplyToCommand(client, "[CS2Movement]   applied_maxspeed=%d value=%.2f speed_enforce=%d write_props=%d",
                        g_bMoveHasAppliedSpeed[client] ? 1 : 0,
                        g_fMoveLastAppliedSpeed[client],
-                       GetConVarInt(FindConVar("cs2movement_speed_enforce")),
-                       GetConVarInt(FindConVar("cs2movement_write_props")));
+                       CS2M_CvInt("cs2movement_speed_enforce"),
+                       CS2M_CvInt("cs2movement_write_props"));
         ReplyToCommand(client, "[CS2Movement]   jumps=%d landings=%d", g_iMoveJumps[client], g_iMoveLandings[client]);
         ReplyToCommand(client, "[CS2Movement]   stage3 jump_enforce=%d bhop=%d autobhop=%d landing_enforce=%d blocked=%d window=%d caps=%d landw=%d jumpw=%d",
-                       GetConVarInt(FindConVar("cs2movement_jump_enforce")),
-                       GetConVarInt(FindConVar("cs2movement_bhop_enable")),
-                       GetConVarInt(FindConVar("cs2movement_autobhop")),
-                       GetConVarInt(FindConVar("cs2movement_landing_enforce")),
+                       CS2M_CvInt("cs2movement_jump_enforce"),
+                       CS2M_CvInt("cs2movement_bhop_enable"),
+                       CS2M_CvInt("cs2movement_autobhop"),
+                       CS2M_CvInt("cs2movement_landing_enforce"),
                        g_iJumpBlocked[client], g_iBhopWindowHits[client], g_iBhopCaps[client],
                        g_iLandingWrites[client], g_iJumpImpulseWrites[client]);
     }

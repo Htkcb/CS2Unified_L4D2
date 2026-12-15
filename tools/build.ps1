@@ -1,48 +1,45 @@
-﻿<#
+<#
 .SYNOPSIS
-    Build the merged CS2Unified plugin with the SourceMod 1.12 compiler.
+    Build the three CS2Unified_L4D2 SourceMod plugins.
 
 .DESCRIPTION
-    Input : src/cs2unified.sp (and its includes)
-    Output: build/cs2unified.smx
+    Input : src/cs2unified.sp, src/cs2movement.sp, src/cs2feel.sp
+    Output: build/cs2unified.smx, build/cs2movement.smx, build/cs2feel.smx
 
-    The compiler is looked up in this order:
+    The committed src/ tree is the public source snapshot; no sibling checkout
+    is required. Compiler lookup order:
       1. -CompilerPath
-      2. ..\Left 4 Dead 2\...\scripting\spcomp.exe     (sibling Steam library layout)
-      3. spcomp on PATH
+      2. $env:CS2U_SPCOMP
+      3. ..\Left 4 Dead 2\...\scripting\spcomp.exe (Steam-library layout)
+      4. spcomp.exe on PATH
 
-    -Sync re-runs tools/sync_sources.ps1 first. Use it after bumping either
-    upstream project; the transform is the only supported way to update src/feel
-    and src/movement.
+    Use a SourceMod 1.12 installation. The include directory defaults to the
+    "include" folder next to spcomp.exe and can be overridden with -IncludePath.
 #>
 [CmdletBinding()]
 param(
     [string]$CompilerPath,
     [string]$IncludePath,
-    [switch]$Sync,
     [switch]$StrictWarnings
 )
 
 $ErrorActionPreference = 'Stop'
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
-$Source      = Join-Path $ProjectRoot 'src\cs2unified.sp'
 $BuildDir    = Join-Path $ProjectRoot 'build'
-$Output      = Join-Path $BuildDir 'cs2unified.smx'
 
 $compilerCandidates = @(
     $CompilerPath,
+    $env:CS2U_SPCOMP,
     (Join-Path (Split-Path -Parent $ProjectRoot) 'Left 4 Dead 2\left4dead2\addons\sourcemod\scripting\spcomp.exe')
-) | Where-Object { $_ -and (Test-Path $_) }
+) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }
 
 if ($compilerCandidates.Count -eq 0) {
     $cmd = Get-Command spcomp.exe -ErrorAction SilentlyContinue
     if ($cmd) { $compilerCandidates = @($cmd.Source) }
 }
 if ($compilerCandidates.Count -eq 0) {
-    throw "spcomp.exe not found. Pass -CompilerPath <path to spcomp.exe> (from any SourceMod install: addons/sourcemod/scripting/spcomp.exe) or install SourceMod."
+    throw 'spcomp.exe not found. Pass -CompilerPath, set CS2U_SPCOMP, or put spcomp.exe on PATH (SourceMod 1.12).'
 }
-# @() re-wrap: Where-Object output degrades to a scalar when a single item
-# survives, and indexing a scalar string yields its first character.
 $spcomp = @($compilerCandidates)[0]
 
 if (-not $IncludePath) {
@@ -52,31 +49,38 @@ if (-not (Test-Path (Join-Path $IncludePath 'sourcemod.inc'))) {
     throw "SourceMod include directory not found: $IncludePath"
 }
 
-if ($Sync) {
-    & (Join-Path $PSScriptRoot 'sync_sources.ps1')
-    if ($LASTEXITCODE -ne 0) { throw "sync_sources.ps1 failed" }
-}
-
-if (-not (Test-Path $Source)) { throw "missing source: $Source" }
 New-Item -ItemType Directory -Force -Path $BuildDir | Out-Null
-if (Test-Path $Output) { Remove-Item $Output -Force }
 
-Write-Host ("BUILD spcomp={0}" -f $spcomp)
-Write-Host ("BUILD source={0}" -f $Source)
+# The three plugins ship as a set. Each target must compile on its own; the
+# unified management plugin does not embed the engine halves.
+$targets = @(
+    @{ Name = 'cs2unified';  Source = (Join-Path $ProjectRoot 'src\cs2unified.sp') },
+    @{ Name = 'cs2movement'; Source = (Join-Path $ProjectRoot 'src\cs2movement.sp') },
+    @{ Name = 'cs2feel';     Source = (Join-Path $ProjectRoot 'src\cs2feel.sp') }
+)
 
-$raw = & $spcomp -i $IncludePath -i (Join-Path $ProjectRoot 'src') $Source -o $Output 2>&1
-$text = ($raw | Out-String)
-$text.Trim() | Write-Host
+foreach ($t in $targets) {
+    if (-not (Test-Path $t.Source)) { throw ("missing source: " + $t.Source) }
+    $out = Join-Path $BuildDir ($t.Name + '.smx')
+    if (Test-Path $out) { Remove-Item $out -Force }
 
-$hasError   = $text -match 'error \d+:'
-$hasWarning = $text -match 'warning \d+:'
-if ($LASTEXITCODE -ne 0 -or $hasError) {
-    throw "compile failed (exit=$LASTEXITCODE)"
+    Write-Host ("BUILD spcomp={0}" -f $spcomp)
+    Write-Host ("BUILD source={0}" -f $t.Source)
+
+    $raw = & $spcomp -i $IncludePath -i (Join-Path $ProjectRoot 'src') $t.Source -o $out 2>&1
+    $text = ($raw | Out-String)
+    $text.Trim() | Write-Host
+
+    $hasError   = $text -match 'error \d+:'
+    $hasWarning = $text -match 'warning \d+:'
+    if ($LASTEXITCODE -ne 0 -or $hasError) {
+        throw ("compile failed (exit={0}) for {1}" -f $LASTEXITCODE, $t.Name)
+    }
+    if ($StrictWarnings -and $hasWarning) {
+        throw ("compile produced warnings and -StrictWarnings is set ({0})" -f $t.Name)
+    }
+
+    $file = Get-Item $out
+    $hash = (Get-FileHash $out -Algorithm SHA256).Hash
+    Write-Host ("BUILD OK {0} {1} bytes sha256={2}" -f $t.Name, $file.Length, $hash)
 }
-if ($StrictWarnings -and $hasWarning) {
-    throw "compile produced warnings and -StrictWarnings is set"
-}
-
-$file = Get-Item $Output
-$hash = (Get-FileHash $Output -Algorithm SHA256).Hash
-Write-Host ("BUILD OK {0} bytes sha256={1}" -f $file.Length, $hash)

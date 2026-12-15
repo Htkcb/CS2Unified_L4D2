@@ -1,100 +1,70 @@
 # NOTICE · 第三方组件、来源与修改说明
 
-本文件说明 **CS2Unified_L4D2**（下称“本项目”）发布内容里各部分的来源、许可与修改，以及随附/依赖的第三方组件。
-本项目自身以 **GNU GPL-3.0** 发布，许可证全文见 [LICENSE](LICENSE)。
+本文件说明 **CS2Unified_L4D2**（下称“本项目”）公开快照中各部分的来源、许可与修改，以及随附或依赖的第三方组件。本项目整体以 **GNU GPL-3.0** 发布，许可证全文见 [LICENSE](LICENSE)。
 
-> 本文件不是法律意见。许可与再分发问题请自行核对上游仓库与适用法律；标注 `UNVERIFIED` 的地方表示本仓库无法确认。
+> 本文件不是法律意见。许可与再分发问题请自行核对上游仓库与适用法律；未明确确认的事项会标注状态。
+
 ---
 
 ## 1. 项目组成与来源
 
-  本项目路径   来源   许可/状态   修改  
- --- --- --- --- 
-  `src\cs2unified.sp`   本项目手写   GPL-3.0   —  
-  `src\cs2u_shared.sp`、`cs2u_params.sp`、`cs2u_core.sp`、`cs2u_config.sp`、`cs2u_modes.sp`、`cs2u_menu.sp`、`cs2u_visual.sp`   本项目手写   GPL-3.0   —  
-  `src\feel\cs2feel_core.sp`、`cs2feel_config.sp`、`cs2feel_spread.sp`、`cs2feel_recoil.sp`、`cs2feel_ballistics.sp`   `..\CS2FeelVScript_L4D2\plugin_src`（cs2feel **0.5.7-m11**）   cs2feel 作者即本项目所有者本人，随本项目按 GPL-3.0 发布（见 §5）   机械重命名（14 条）+ 移除模块 `myinfo`；逻辑未改  
-  `src\movement\cs2movement.sp`、`cs2movement_move.sp`、`cs2movement_crouch.sp`、`cs2movement_config.sp`、`cs2movement_injury.sp`   `..\CS2Movement_L4D2.public\scripting`（cs2movement **0.5.1**，tag `v0.5.1`）   **GPL-3.0**（上游 `LICENSE`）   机械重命名（19 条）+ 移除模块 `myinfo`；逻辑未改  
-  `gamedata\l4d2_cs2feel.txt`   上游 cs2feel（Windows-only 签名/偏移）   随上游   未改  
-  `gamedata\cs2movement.txt`   上游 cs2movement   GPL-3.0   未改  
-  `configs\cs2feel\*`（`weapons.cfg`、`native_baseline.cfg`、`punch_sequences.cfg`、`presets\*`）   上游 cs2feel   随上游   未改  
-  `configs\cs2movement.cfg`、`configs\cs2movement_weapons.cfg`   上游 cs2movement   GPL-3.0   未改  
-  `configs\cs2unified\cs2unified.cfg`   本项目维护（7 套预设 + 默认 settings）   GPL-3.0   新写  
-  `addon\addoninfo.txt`、`addon\cs2feel_r2_plugin.vpk`   上游 `..\CS2FeelVScript_L4D2\addon`（VPK 与上游**逐字节相同**：85,318 B，SHA256 `D7C43E5CA9BC255A52B0CE1BE149A8C254C9017AF72D9E4B6A36B975D364C7BC`）   见 §5（含 Valve 脚本的修改版）   未改  
-  `tools\*.ps1`、`tests\rcon.ps1`   本项目手写   GPL-3.0   —  
-  `README.md`、`docs\00–06`、`NOTICE`、`LICENSE`   本项目手写（`LICENSE` 除外，见 §6）   GPL-3.0   —  
+| 内容 | 来源 | 许可/状态 | 修改说明 |
+|---|---|---|---|
+| `src/cs2unified.sp`、`src/cs2u_*.sp`、`src/cs2u_*.inc`、`src/cs16movement*.sp` | 本项目编写 | GPL-3.0 | — |
+| `src/feel/*.sp` | cs2feel **0.5.7-m11**（项目作者本人作品） | **GPL-3.0**（作者确认，见 §4） | 机械命名空间重命名、移除模块 `myinfo`，由 `cs2feel.sp` 暴露统一入口 |
+| `src/movement/*.sp`、`configs/cs2movement.cfg`、`configs/cs2movement_weapons.cfg` | cs2movement **0.5.9** 上游快照及本项目 patch 层 | GPL-3.0（继承上游 LICENSE） | 重命名/模块入口调整与本地行为补丁；具体行为以源码为准 |
+| `gamedata/l4d2_cs2feel.txt`、`gamedata/cs2movement.txt` | 上游及本项目维护 | 随对应组件 | 记录 L4D2 Windows 函数签名/偏移 |
+| `gamedata/cs16movement.txt`、`configs/cs16movement_weapons.cfg`、`configs/cs2unified/cs16_pure.cfg` | 本项目维护 | GPL-3.0 | — |
+| `configs/cs2feel/*` | cs2feel 上游及本项目数据维护 | 随对应组件 | 武器表、出拳序列与弹道采样配置 |
+| `configs/cs2unified/cs2unified.cfg`、`menu.cfg` | 本项目维护 | GPL-3.0 | schema 2 模板与菜单布局 |
+| `addon/addoninfo.txt`、`addon/cs2feel_r2_plugin.vpk` | cs2feel 上游发布物 | 见 §4（包含基于 Valve 武器脚本的修改版） | 未修改 VPK 内容 |
+| `client/`、`client_src/cs2u_client/` | 本项目编写 | GPL-3.0 | 可选客户端原生模块与外部启动器 |
+| `tools/*.ps1`、`tests/*` | 本项目编写（部分测试脚本源自开发期并已参数化） | GPL-3.0 | 移除了个人路径、固定主机地址与凭据文件依赖 |
+| `README.md`、`README.zh-CN.md`、`docs/*`、`NOTICE` | 本项目编写（`LICENSE` 除外） | GPL-3.0 | 公开面向的文档 |
 
----
+说明：公开仓库的 `src/` 是已生成好的规范源码快照；上游同步脚本及私有 patch 链不随公开仓库分发。
 
-## 2. 本项目做了什么修改
+## 2. 对上游源码的修改
 
-**对上游源码（`src\feel\`、`src\movement\`）**：
+- 将 cs2feel 与 cs2movement 的上游文件做整词命名空间重命名，移除各模块自带的 `Plugin myinfo`，使它们成为可独立编译的插件目标或由统一入口分发；
+- 保留上游 ConVar、命令与 native 名称，向后兼容；
+- 在 movement 上应用本地行为修正（速度交付、滑行/水面/受伤/蹲下判定、跳跃与 KZ 通道等）。这些修改的代码与注释在 `src/movement` 及 `src/cs16movement*.sp` 中；
+- 管理面通过 `cs2u_engine_link.sp` / `cs2u_feel_link.sp` 调用引擎，不再把引擎源码编入 `cs2unified.smx`。
 
-1. 移除各模块自带的 `public Plugin myinfo = { ... };`，由 `src\cs2unified.sp` 持有唯一 `myinfo`；
-2. 按 `tools\sync_sources.ps1` 的固定表做**整词重命名**（feel 14 条、movement 19 条），目的仅是让两个上游能在**同一个编译单元**里共存并让回调顺序可控；
-3. 重命名**不改变** ConVar 名（`cs2feel_*` / `cs2movement_*`）、命令名（`sm_cs2feel_*` / `sm_cs2movement_*`）与 feel natives（`CS2F_*`）。
-
-**新增（不属于上游）**：
-
-- 统一的回调分发（`OnPluginStart` / `OnConfigsExecuted` / `OnMapStart` / `OnPlayerRunCmd` / `OnPluginEnd` 等按固定顺序转发）；
-- 统一层 ConVar 与 10 个 `sm_cs2u*` 命令；可选聊天别名 `!menu` / `!c2u`（默认关闭）；
-- **33 个受管参数**的校验表（含 injury 7 项）、7 套内置预设（含 `cs2_tracer`、`cs2_full`）+ 2 个 DIY 槽位；**简易模式**白话菜单、手写分页菜单；KeyValues 配置持久化（含 `.bak`、BOM 处理、回滚）；
-- `src\cs2u_visual.sp`：服务端曳光弹（`bullet_impact` → `TE_SetupBeamPoints` → `TE_SendToAll`，精灵 `materials/sprites/laserbeam.vmt`，alpha 可调，纯视觉、默认关闭）；movement 0.5.1 的 injury 由上游提供，统一层只做参数管理。
-
-**行为差异**：来自“回调顺序”与“统一层对 ConVar 的覆盖”，不是上游算法被改写。上游各自的开关（`cs2feel_enable` / `cs2movement_enable`）与 fail-closed 保护原样保留。
-
----
+**新增（不属于上游）**：拆分后的三插件入口、层状态表、统一管理菜单、59 个受管参数、schema 2 配置与回滚、环境适配、服务端曳光、CS 1.6 移动模型与辅助开关、客户端模块/启动器及公开工具脚本。
 
 ## 3. 运行期第三方组件（不随本项目分发）
 
-  组件   来源   许可   说明  
- --- --- --- --- 
-  SourceMod 1.12   AlliedModders（<https://www.sourcemod.net/>）   GPL-3.0   插件运行平台；本项目**不随附**其二进制  
-  MetaMod:Source 1.12   AlliedModders   GPL-3.0   SourceMod 的加载器；**不随附**  
-  DHooks   AlliedModders   GPL-3.0   movement 引擎层三条 detour 的运行期依赖；**不随附**（缺失时自动降级，不会崩服）  
-  SourcePawn 编译器 `spcomp`   SourceMod 发布包   GPL-3.0   **仅构建期**需要，不进入运行环境  
-  Left 4 Dead 2 专用服务器   Valve   Valve 最终用户许可协议   不随附；本项目需要合法授权的 L4D2 服务端  
+| 组件 | 来源 | 许可 | 说明 |
+|---|---|---|---|
+| SourceMod 1.12 | AlliedModders（<https://www.sourcemod.net/>） | GPL-3.0 | 插件运行平台；不随附 |
+| MetaMod:Source 1.12 | AlliedModders | GPL-3.0 | SourceMod 加载器；不随附 |
+| DHooks | AlliedModders | GPL-3.0 | `cs2movement.smx` 的硬依赖；不随附，导出原生 detour |
+| SourcePawn `spcomp` | SourceMod 发布包 | GPL-3.0 | 仅构建期需要 |
+| Zig 0.14.1 | Zig 项目 | MIT | 仅构建可选客户端模块时需要 |
+| Left 4 Dead 2 专用服务器 | Valve | Valve 最终用户许可协议 | 不随附，需自行取得合法授权 |
 
----
+## 4. 许可状态说明（重要）
 
-## 4. 商标与免责
+1. **cs2movement 侧**：上游仓库使用 GNU GPL-3.0，本项目的 `LICENSE` 是其许可证全文的逐字节副本（见 §5）。
+2. **cs2feel 侧为作者本人作品**：本项目作者确认，cs2feel 0.5.7-m11 由其本人创作，并随本项目按 **GPL-3.0** 授权发布（2026-12-15 确认）。上游仓库目前没有单独放置 LICENSE 文件；本 `NOTICE` 与项目 `LICENSE` 记录该授权状态。若上游后续添加独立许可证，以其表述为准。
+3. **数据层 VPK**：`addoninfo.txt` 自述其包含对 Valve `scripts/weapon_*.txt` 的修改版脚本。再次分发这类修改脚本是否符合 L4D2 最终用户许可，需要自行确认。
+4. 本项目不包含 Valve 的游戏源代码、反编译产物或 Steam 内容；`gamedata/*.txt` 只记录为互操作而测得的函数签名与偏移。客户端源码依据被引用的公开工程资料实现，具体注释保留在源码中。
 
-- Left 4 Dead 2、Counter-Strike 2、Source、Steam 是 Valve Corporation 的商标或注册商标。
-- SourceMod、MetaMod、AlliedModders 是其各自所有者的名称/商标。
-- 本项目与 Valve Corporation、AlliedModders LLC **无隶属、赞助或背书关系**。
-- 本项目按“现状”提供，不附带任何明示或暗示担保；使用本插件修改游戏行为（速度、后坐力、弹道）可能违反某些服务器的规则，请仅在你有权管理的服务器上使用。
-
----
-
-## 5. 许可状态说明（重要）
-
-1. **cs2movement 侧是明确的 GPL-3.0**：`..\CS2Movement_L4D2\LICENSE` 为 GNU GPL v3 全文（35,147 B），本项目的 `LICENSE` 即其逐字节副本（见 §6）。
-2. **cs2feel 侧为本项目所有者的本人作品**：上游 cs2feel（0.5.7-m11）的作者即本项目所有者本人（2026-11-08 由所有者确认），因此该部分随本项目整体按 **GPL-3.0** 授权发布，不存在第三方再分发障碍。
-   - 本项目的处理：保留完整来源与本文件中的修改说明，整体按 GPL-3.0 发布。
-3. **数据层 VPK**：`addoninfo.txt` 自述其只拥有 7 个扩散键、其余键与 `CS2Feel_L7_WeaponScripts_v1.6.2` 逐字节相同——也就是说 VPK 内含**基于 Valve `scripts\weapon_*.txt` 的修改版脚本**。再分发这类修改过的游戏脚本是否符合 L4D2 最终用户许可，本项目不做法律判断，请自行确认。
-4. 本项目**不包含** Valve 的游戏代码、反编译产物或 Steam 内容；`gamedata\*.txt` 只记录为互操作而测得的函数签名与偏移。
-
----
-
-## 6. LICENSE 的来源
+## 5. LICENSE
 
 - 文件：`LICENSE`
-- 来源：`..\CS2Movement_L4D2\LICENSE`（**逐字节复制，未改写**）
 - 大小：35,147 字节
 - SHA256：`8CEB4B9EE5ADEDDE47B31E975C1D90C73AD27B6B165A1DCD80C7C545EB65B903`
 - 内容：GNU GENERAL PUBLIC LICENSE, Version 3, 29 June 2007
 
-可用以下命令核对：
+## 6. 商标与免责
 
-```powershell
-(Get-Item .\LICENSE).Length
-(Get-FileHash .\LICENSE -Algorithm SHA256).Hash
-(Get-FileHash ..\CS2Movement_L4D2\LICENSE -Algorithm SHA256).Hash   # 应完全一致
-```
-
----
+- Left 4 Dead 2、Counter-Strike 2、Source、Steam 是 Valve Corporation 的商标或注册商标；
+- SourceMod、MetaMod、AlliedModders 是其各自所有者的名称或商标；
+- 本项目与 Valve Corporation、AlliedModders LLC 无隶属、赞助或背书关系；
+- 本项目按“现状”提供，不附带任何明示或暗示担保。修改移动速度、后坐力、弹道或客户端预测会改变游戏行为，请只在你有权管理的服务器和环境中使用。
 
 ## 7. 工具与制作说明（非许可声明）
 
-- 本项目的代码、文档、脚本与测试记录在 **DeepSeek Harness** 环境中由 AI 代理协作完成；上游代码与数据资产仍归其原作者。
-- 本文档中的所有“已实测”结论都以开发版测试记录（结论数字已整理进 `docs\05_测试清单.md` 的表格）与 `src\`/`tools\` 代码为依据；运行时原始记录（`tests\results\`、控制台日志）不随本公开仓库发布；未验证项按 `UNVERIFIED` 标注。
-- 运行期实测环境：L4D2 `PatchVersion 2.2.4.3`、SourceMod `1.12.0.7230`、Windows 专用服、64 tick（L4DToolZ）。
+本项目代码、文档、脚本与测试由项目维护者在 AI 代理协作环境中开发；上游代码与数据资产仍归其原作者。公开快照移除了开发期的个人主机信息、玩家标识、测试记录与内部交接文件。

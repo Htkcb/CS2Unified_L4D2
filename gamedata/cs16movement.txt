@@ -1,0 +1,113 @@
+"Games"
+{
+    "left4dead2"
+    {
+        // docs\73 stage 1 -- obstacle C of docs\72 §九.
+        //
+        // GameConfGetAddress() reads THIS section, never "Signatures".  The
+        // listen-host jump fallback called it with the bare signature name, so it
+        // logged "jump_const: signature CS16_JumpImpulse did not resolve on this
+        // build" (2026-12-12 22:02 / 22:13) while DHooks was resolving the very
+        // same bytes for its detour.  An Addresses entry is gamedata's way of
+        // saying "the absolute address this signature resolves to"; the shape
+        // below is copied from gamedata\l4d2_cs2feel.txt, which has been
+        // resolving four entries this way in production since 1.0.x.
+        //
+        // No "offset"/"read" chain on purpose: the jump-impulse fallback wants the
+        // function entry itself (it scans the body for `DD 05` + the 57.0 double),
+        // so any dereference here would be a bug, not a convenience.
+        "Addresses"
+        {
+            "CS16_JumpImpulse_Addr"
+            {
+                "windows"
+                {
+                    "signature" "CS16_JumpImpulse"
+                }
+            }
+        }
+
+        "Signatures"
+        {
+            // The function that writes the survivor jump impulse (K4).
+            //
+            // FUN_102D6080 in server.dll, 675 B.  Body:
+            //     vz = sqrt(_DAT_1068D798 * _DAT_1068D790) * scale
+            // with _DAT_1068D798 = 57.0 (L4D2 jump height) and _DAT_1068D790 =
+            // 1600.0 (2 * default gravity), i.e. 301.98 u/s, and `scale` the
+            // player's jump modifier (CBasePlayer+0x2180 -> +0x48, default 1.0).
+            // The write itself is `MOVSS [mv+0x48],XMM1` at 0x102D61BC.
+            //
+            // Two other jump implementations exist and are NOT this one:
+            //   0x100F98C0  sqrt(2*gravity*21.0f) or a cached 268.328156f,
+            //               referenced only from a vtable; the bench never sees
+            //               it (docs\20 §11)
+            //   0x1023A350  same water-level branches, reads a cached radicand
+            // 0x102D7CB0 is the small caller that accepts the jump and then
+            // calls this function, so writing at ITS level is overwritten here.
+            //
+            // Located 2026-12-08 with tools\_ghidra_k4_locate.java; the 24-byte
+            // prologue below is the one Ghidra's uniqueness scan found exactly
+            // once in executable memory (docs\20 §11.3).
+            "CS16_JumpImpulse"
+            {
+                "library" "server"
+                "windows" "\x55\x8B\xEC\x83\xEC\x10\x56\x8B\xF1\x8B\x06\x8B\x90\xFC\x00\x00\x00\x57\x6A\x00\xFF\xD2\x8B\x8E"
+            }
+
+            // CGameMovement::Friction (0x100F4680 in server.dll, 2026-12-09).
+            //
+            // This is the function that reads the velocity the movement actually
+            // integrates:  `mov eax,[esi+8]` (esi = this, +8 = CMoveData*) then
+            // `movss xmm0,[eax+0x48] / xmm1,[eax+0x44] / xmm2,[eax+0x40]` and a
+            // sqrt of the sum of squares.  The entity's networked m_vecVelocity
+            // is a DIFFERENT store, which is why writing it changes nothing
+            // (docs\31 §8.7d; cs16-vs-cs2 path speed differs by -0.4 %).
+            //
+            // NOT a usable hook target: cs2movement_lowspeed_sustain already owns
+            // this trampoline (2026-12-09: a second detour installs but its
+            // callback never fires, `fric=0` while walking).  Kept for the record
+            // and for anyone who removes that layer.
+            // 42-byte all-literal prologue, 1 hit in the image.
+            "CS16_Friction"
+            {
+                "library" "server"
+                "windows" "\x53\x8B\xDC\x83\xEC\x08\x83\xE4\xF0\x83\xC4\x04\x55\x8B\x6B\x04\x89\x6C\x24\x04\x8B\xEC\x0F\x57\xDB\x83\xEC\x2C\x56\x8B\xF1\x8B\x4E\x04\xF3\x0F\x10\x81\x14\x20\x00\x00"
+            }
+
+            // CGameMovement::FullWalkMove (0x100F9680) -- the ground-move entry
+            // the friction call sits inside (0x100F97EC), i.e. the EARLIEST place
+            // in a tick where `this` gives both [this+4] = player and
+            // [this+8] = CMoveData.  Nobody else in this plugin detours it, which
+            // is why the velocity delivery hook moved here after the Friction
+            // collision above.
+            //
+            // Prologue is `push ebp / mov ebp,esp / push ecx / push esi /
+            // mov esi,ecx / mov eax,[esi] / mov edx,[eax+0xC0] / call edx`, then
+            // the player dereference and a 0x2014 read -- 24 literal bytes, 1 hit
+            // in the whole image (verified with tests\results\rev\_find_fullwalk.py).
+            "CS16_FullWalkMove"
+            {
+                "library" "server"
+                "windows" "\x55\x8B\xEC\x51\x56\x8B\xF1\x8B\x06\x8B\x90\xC0\x00\x00\x00\xFF\xD2\x84\xC0\x75\x07\x8B\xCE\xE8"
+            }
+
+            // NOT A HOOK TARGET -- kept as a record (docs\31 §8.7f, 2026-12-09).
+            //
+            // Three functions in server.dll are the only ones that write
+            // CMoveData+0x40 (accelerate/friction/integration): 0x100F4950,
+            // 0x100F6BB0 and 0x100FB550.  Both 0x100F4950 and 0x100FB550 were
+            // installed as POST detours and neither EVER fired, proven with an
+            // unconditional first-8 entry trace that stayed empty (STEPHOOK) while
+            // the pre-hook on 0x100F9680 was seeing every tick.  So the ground
+            // move the player actually runs is neither of them, and "which
+            // function integrates the origin" is still open: the player's own
+            // vtable does not contain it (movement is a separate object), and
+            // `mv+0x2C..34` is still ZERO at the pre-hook, i.e. the wish vector is
+            // built inside the move after our write.
+            //
+            // Do not re-add these as signatures without a runtime proof first.
+
+        }
+    }
+}

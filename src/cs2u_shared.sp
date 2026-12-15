@@ -11,11 +11,13 @@
 #endif
 #define _cs2u_shared_included
 
-#define CS2U_MAX_PARAMS      40
+#define CS2U_MAX_PARAMS      64   /* 1.0.20: 39 + 12 cs1.6 params + headroom  */
 #define CS2U_MAX_CANDIDATES   8
-#define CS2U_MAX_PRESETS     12   /* 7 built-in + 2 DIY slots + headroom       */
-#define CS2U_MAX_ENTRIES     40
-#define CS2U_NAME_LEN        32
+/* 1.0.45 (docs\56 phase 2b-2): CS2U_MAX_PRESETS / CS2U_MAX_ENTRIES / CS2U_NAME_LEN
+ * went out with the preset container.  The only thing that persists now is the
+ * `settings` table (one value per managed parameter) plus the optional `env`
+ * block, so there is no second name space and no second capacity to keep in sync
+ * with CS2U_MAX_PARAMS. */
 #define CS2U_CVAR_LEN        64
 #define CS2U_VALUE_LEN       32
 
@@ -35,7 +37,17 @@ enum
     /* 1.0.10: water depth is its own group so the movement page gets a
      * "水面减速" header instead of filing it under "速度与模型".  It still
      * renders inside CS2U_CTX_MOVE; groups only decide ordering and headers. */
-    PARAM_GROUP_WATER = 4
+    PARAM_GROUP_WATER = 4,
+    /* 1.0.20 step 4: the CS 1.6 model's knobs.  Same rule -- a header on the
+     * movement page, not a new menu context (menu.cfg only orders the seven
+     * documented contexts). */
+    PARAM_GROUP_CS16 = 5,
+    /* 1.0.47 (docs\65): the local-assists page owns its three switches in their own
+     * group instead of borrowing PARAM_GROUP_CS16.  A borrowed group would append
+     * them to the cs1.6 page as well (CS2U_OrderAppendMissing walks by group), and
+     * one switch with a row on two pages is one switch a reader can leave in two
+     * different states. */
+    PARAM_GROUP_LOCAL = 6
 };
 
 enum
@@ -50,9 +62,10 @@ ConVar g_cvUEnable = null;
 ConVar g_cvUDebug = null;
 ConVar g_cvUMenuChatAlias = null;
 ConVar g_cvULogActions = null;
-ConVar g_cvUPreset = null;
 ConVar g_cvUSimpleMode = null;      /* 1 = easy menu for non-technical admins */
 ConVar g_cvUBmode;
+ConVar g_cvUAimRatio;   /* 1.0.52: replicated ratio for client_src\cs2u_client */
+ConVar g_cvUJumpHeight; /* docs\72: replicated jump height for the listen-host patch */
 
 /* ---- server-side tracer (visual aid) ------------------------------------ */
 ConVar g_cvUTracerEnable = null;
@@ -77,31 +90,47 @@ char  g_sParamCand[CS2U_MAX_PARAMS][CS2U_MAX_CANDIDATES][24];
 int   g_iParamCandCount[CS2U_MAX_PARAMS];
 int   g_iParamCount = 0;
 
-/* ---- presets (cs2u_modes.sp / cs2u_config.sp) --------------------------- */
-char g_sPresetName[CS2U_MAX_PRESETS][CS2U_NAME_LEN];
-char g_sPresetCvar[CS2U_MAX_PRESETS][CS2U_MAX_ENTRIES][CS2U_CVAR_LEN];
-char g_sPresetValue[CS2U_MAX_PRESETS][CS2U_MAX_ENTRIES][CS2U_VALUE_LEN];
-int  g_iPresetEntries[CS2U_MAX_PRESETS];
-int  g_iPresetCount = 0;
-char g_sActivePreset[CS2U_NAME_LEN];
-
-/* ---- persisted settings + last-stable snapshot -------------------------- */
+/* ---- persisted settings + last-stable snapshot --------------------------
+ * 1.0.45 (docs\56 phase 2b-2): the preset containers (g_sPresetName / Cvar /
+ * Value / Entries / Count, g_sActivePreset) are gone.  There is exactly ONE
+ * persisted table -- the current value of every managed parameter -- and the
+ * snapshot below is the in-memory copy `sm_cs2u_rollback` restores.  "What was
+ * applied last" no longer exists as a concept: the file says what the server
+ * should run, and nothing else does. */
 char g_sPersistValue[CS2U_MAX_PARAMS][CS2U_VALUE_LEN];
 bool g_bPersistPresent[CS2U_MAX_PARAMS];
 
 char g_sSnapValue[CS2U_MAX_PARAMS][CS2U_VALUE_LEN];
-char g_sSnapPreset[CS2U_NAME_LEN];
 bool g_bSnapValid = false;
+/* 1.0.45 (docs\59): a snapshot is taken by the FIRST write of an operator action
+ * and not again until the next server frame -- a multi-cvar action (recoil
+ * structure = 7 writes, movement source, rollback = 53) must capture the state
+ * BEFORE the batch, not six sevenths of the way through it.  g_iSnapTick is that
+ * frame stamp; g_bSnapSuppressed silences the two writers that are NOT operator
+ * actions: applying the persisted file after a map change, and rollback itself. */
+int  g_iSnapTick = -1;
+bool g_bSnapSuppressed = false;
 
 /* Config text buffer for BOM-tolerant KeyValues import (see cs2u_config.sp).
  * 48 KiB covers 12 presets x 26 entries plus the settings section; a larger
  * file is truncated by ReadFileString and then rejected by the section check. */
 char g_sConfigText[49152];
 
+/* 1.0.46 (docs\65 §8): what one act: row did.  Shared because the menu handler and
+ * the RCON probe (sm_cs2u_menusel) must agree on the answer, and cs2u_env.sp is
+ * included before cs2u_menu.sp. */
+#define CS2U_ACT_NONE      0   /* no branch matched -> the caller must LOG it */
+#define CS2U_ACT_DONE      1   /* action ran; re-render the current page */
+#define CS2U_ACT_SWITCHED  2   /* action opened another page; do not re-render this one */
+
 /* ---- menu layout / auth (cs2u_layout.sp, cs2u_auth.sp) ------------------- */
 
-#define CS2U_CTX_COUNT          7
-#define CS2U_MAX_ORDER         40
+#define CS2U_CTX_COUNT          8
+/* 64, not 40: the movement page alone carries 26 stored keys + 14 appended
+ * managed parameters + 3 code-owned act rows = 43.  At 40 the cap silently ate
+ * act:model, so the cs1.6 model row never rendered (docs\38 §8).  Overflow now
+ * logs MENU-ORDER-FULL -- see CS2U_OrderPush. */
+#define CS2U_MAX_ORDER         64
 #define CS2U_ITEM_KEY_LEN      48
 #define CS2U_MAX_AUTH_STEAM    64
 #define CS2U_MAX_AUTH_GROUPS   16
@@ -111,9 +140,25 @@ char g_sConfigText[49152];
 enum
 {
     CS2U_CTX_ROOT = 0,
-    CS2U_CTX_PRESETS,
+    /* Slot 1 has now held three meanings: "presets" until 1.0.45, the "vanilla
+     * movement" page until 1.0.46, and -- 1.0.47, docs\65 section 3 -- the
+     * local-assists page.  THE VALUE NEVER MOVES: order.* and visible.* are stored
+     * by slot, so renaming the constant while reordering the enum would silently
+     * hand one page's stored order to another (docs\65 section 3.2). */
+    CS2U_CTX_LOCAL,
     CS2U_CTX_FEEL,
     CS2U_CTX_MOVE,
+    /* 1.0.38: the CS 1.6 movement model gets its own page.  It was a group on the
+     * movement page (1.0.20 step 4), and that made a second movement model read
+     * as a subsection of the first -- 13 knobs and a five-state switch filed
+     * under "速度与模型".  At runtime the two are peers: exactly one of them
+     * writes per client per tick (cs2unified.sp dispatches on
+     * CS16_ShouldTakeOver).  So they are peers in the menu too.
+     * The dependency that IS real runs one way -- cs16 borrows cs2movement's
+     * per-player ceiling channel (the `needs` column in cs2u_layers.sp, and
+     * CS2M_MoveSetSpeedLicence) -- which is why this page's knobs are gated on
+     * the cs16 layer rather than on the movement one. */
+    CS2U_CTX_CS16,
     CS2U_CTX_VISUAL,
     CS2U_CTX_STATUS,
     CS2U_CTX_CONFIG
@@ -137,7 +182,6 @@ bool g_bMenuAdvancedDefault = false;
 bool g_bMenuTelemetry = true;
 bool g_bMenuConfirmDestructive = false;
 bool g_bPermConfig = true;
-bool g_bPermDiy = true;
 bool g_bPermDiag = true;
 char g_sMenuCfgError[192];
 
@@ -170,6 +214,10 @@ float g_fConfirmAt[MAXPLAYERS + 1];
 #define CS2U_TEAM_INFECTED 3
 
 ConVar g_cvUFeelSurvivorOnly = null;
+/* 1.0.45 (docs\56): the server-wide movement source (0 vanilla / 1 cs2 / 2 cs1.6).
+ * Declared here with the other management handles so cs2u_core.sp can create it
+ * before anything reads it. */
+ConVar g_cvUMovementSource = null;
 int    g_iFeelSkipNotSurvivor = 0;
 
 /* ---- environment adaptation (cs2u_env.sp) --------------------------------

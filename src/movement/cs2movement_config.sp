@@ -128,6 +128,7 @@ stock void CS2M_ConfigValidateAll()
      * switch. */
     CS2M_ConfigValidateInt("cs2movement_water_enable", 0, 1);
     CS2M_ConfigValidateFloat("cs2movement_water_slowdown", 0.0, 0.8);
+    CS2M_ConfigValidateInt("cs2movement_water_air_lock", 0, 1);
 
     PrintToServer("[CS2Movement] CONFIG-VALIDATE done");
 }

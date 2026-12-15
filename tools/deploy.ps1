@@ -29,16 +29,19 @@
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][string]$GameDir,
+    [string]$GameDir = '',
     [switch]$DryRun,
     [switch]$NoAddon,
     [switch]$KeepLegacy,
+    [switch]$AllowStaleArtifacts,
     [switch]$DisableProbes,
     [switch]$Build
 )
 
 $ErrorActionPreference = 'Stop'
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
+if (-not $GameDir) { $GameDir = $env:CS2U_DS_DIR }
+if (-not $GameDir) { throw 'GameDir is required: pass -GameDir or set CS2U_DS_DIR.' }
 $L4D2 = Join-Path $GameDir 'left4dead2'
 $SM   = Join-Path $L4D2 'addons\sourcemod'
 
@@ -54,6 +57,25 @@ $smx = Join-Path $ProjectRoot 'build\cs2unified.smx'
 if (-not (Test-Path $smx)) {
     Write-Host 'build/cs2unified.smx missing, building first'
     & (Join-Path $PSScriptRoot 'build.ps1')
+}
+
+# Staleness gate (2026-12-11, learned the hard way): build\*.smx is what the bed
+# RUNS, but it is rebuilt as a side effect of verify.ps1 and build.ps1 only. A
+# mutation test edits src, runs verify (which compiles the mutated smx), reverts
+# src -- and leaves the MUTATED artifact behind. The tree is clean; the bed still
+# runs the mutation. Deploying that is how a self-inflicted bug got debugged for
+# twenty minutes on 2026-12-11 before the stack-trace line numbers gave it away.
+# If any source file is newer than an artifact, refuse: the operator must build
+# (or explicitly bypass), because "clean tree" says nothing about "fresh smx".
+foreach ($artifact in @($smx, (Join-Path $ProjectRoot 'build\cs2movement.smx'))) {
+    if (-not (Test-Path $artifact)) { continue }
+    $artifactTime = (Get-Item $artifact).LastWriteTimeUtc
+    $stale = @(Get-ChildItem (Join-Path $ProjectRoot 'src') -Recurse -File |
+        Where-Object { $_.LastWriteTimeUtc -gt $artifactTime })
+    if ($stale.Count -gt 0 -and -not $AllowStaleArtifacts) {
+        throw ("STALE ARTIFACT: {0} is older than {1} changed source file(s) (e.g. {2}). Run tools\build.ps1, or -AllowStaleArtifacts to bypass explicitly." -f `
+            $artifact, $stale.Count, $stale[0].Name)
+    }
 }
 
 $stamp      = Get-Date -Format 'yyyyMMdd-HHmmss'
@@ -139,8 +161,21 @@ Write-Host ("DEPLOY target={0} dryrun={1}" -f $L4D2, $DryRun.IsPresent)
 Write-Host ("BACKUP {0}" -f $backupRoot)
 
 Install-File $smx 'addons\sourcemod\plugins\cs2unified.smx'
+# 1.0.42 (stage C): the movement engine ships as its own plugin. It must be
+# present before cs2unified loads its dispatch natives (alphabetical autoload
+# order holds on the server: cs2movement < cs2unified).
+$smxMv = Join-Path $ProjectRoot 'build\cs2movement.smx'
+if (-not (Test-Path $smxMv)) { throw 'build/cs2movement.smx missing; run tools/build.ps1' }
+Install-File $smxMv 'addons\sourcemod\plugins\cs2movement.smx'
+# 1.0.42 (stage D): the feel engine ships as its own plugin, and the three must
+# be installed as a SET -- cs2unified.smx no longer contains the feel sources, so
+# deploying it without this file takes the feel layer down whole.  Autoload walks
+# alphabetically: cs2feel < cs2movement < cs2unified.
+$smxFeel = Join-Path $ProjectRoot 'build\cs2feel.smx'
+if (-not (Test-Path $smxFeel)) { throw 'build/cs2feel.smx missing; run tools/build.ps1 (stage D ships three plugins)' }
+Install-File $smxFeel 'addons\sourcemod\plugins\cs2feel.smx'
 
-foreach ($gd in @('l4d2_cs2feel.txt', 'cs2movement.txt')) {
+foreach ($gd in @('l4d2_cs2feel.txt', 'cs2movement.txt', 'cs16movement.txt')) {
     Install-File (Join-Path $ProjectRoot "gamedata\$gd") ("addons\sourcemod\gamedata\{0}" -f $gd)
 }
 
@@ -150,9 +185,23 @@ foreach ($f in $feelConfigs) {
     Install-File $f.FullName ("addons\sourcemod\configs\cs2feel\{0}" -f $relInside)
 }
 
-Install-File (Join-Path $ProjectRoot 'configs\cs2movement_weapons.cfg') 'addons\sourcemod\configs\cs2movement_weapons.cfg'
+# 1.0.50 (docs\65 §十): both weapon tables are EDITABLE FROM THE MENU now, so they are
+# operator state, not shipped assets -- the same class as menu.cfg / cs2unified.cfg and
+# handled the same way (only if missing).  Copying them on every deploy silently reset
+# every speed an admin had tuned, which is exactly the "my numbers keep coming back"
+# report; measured on the bed 2026-12-12 17:1x: a deploy put M16 back to 215 after it
+# had been set to 300.  A fresh install still gets the shipped table.
+Install-File (Join-Path $ProjectRoot 'configs\cs2movement_weapons.cfg') 'addons\sourcemod\configs\cs2movement_weapons.cfg' $true
+# 1.0.21: the cs1.6 weapon table was shipped by package.ps1 and referenced by
+# cs16movement_weapons_enable, but deploy.ps1 never copied it -- a fresh bed
+# logged 'CS16-WEAPONS absent' and silently fell back to the engine cap.
+Install-File (Join-Path $ProjectRoot 'configs\cs16movement_weapons.cfg') 'addons\sourcemod\configs\cs16movement_weapons.cfg' $true
 Install-File (Join-Path $ProjectRoot 'configs\cs2unified\cs2unified.cfg') 'addons\sourcemod\configs\cs2unified\cs2unified.cfg' $true
 Install-File (Join-Path $ProjectRoot 'configs\cs2unified\menu.cfg') 'addons\sourcemod\configs\cs2unified\menu.cfg' $true
+# docs\81 section 12.1: the pure cs1.6 profile carries the licence rows without which
+# the delivered speed falls back to the engine's own weapon table (240 / 215).  It is
+# operator state like cs2unified.cfg, so it is only installed when absent.
+Install-File (Join-Path $ProjectRoot 'configs\cs2unified\cs16_pure.cfg') 'addons\sourcemod\configs\cs2unified\cs16_pure.cfg' $true
 Install-File (Join-Path $ProjectRoot 'configs\cs2movement.cfg') 'cfg\sourcemod\cs2movement.cfg' $true
 
 if (-not $NoAddon) {
@@ -163,7 +212,17 @@ if (-not $NoAddon) {
 
 if (-not $KeepLegacy) {
     Disable-Plugin 'cs2feel_core.smx'
-    Disable-Plugin 'cs2movement.smx'
+    # 2026-12-11 (docs\54 D19): a name we INSTALL is not a name we DISABLE.
+    # cs2movement.smx is this project's own package now, and Install-File above
+    # has already replaced whatever sat at that path (with a backup, so uninstall
+    # still restores the legacy file).  Classifying it by comparing its hash with
+    # the build we are shipping made this step depend on two things it should not:
+    # the ORDER of the install and disable calls, and the build identity (a
+    # re-deploy from an older build disabled its own package).  Disabling is for
+    # plugins this project does NOT ship.
+    if (Test-Path (Join-Path $SM 'plugins\cs2movement.smx')) {
+        Write-Host ("KEEP   addons\sourcemod\plugins\cs2movement.smx (this project's own package)")
+    }
 } else {
     Write-Host 'WARN  -KeepLegacy: duplicate ConVars/commands will be logged' -ForegroundColor Yellow
 }

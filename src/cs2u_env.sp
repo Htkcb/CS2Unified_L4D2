@@ -49,32 +49,24 @@
 
 /* ---- probe --------------------------------------------------------------- */
 
-/* Same bands as CS2F_SpreadProfileResolve().  Kept here as a copy on purpose:
- * that function takes a tick rate, this one takes the live one, and the plan
- * must be derivable without touching the feel module's state. */
+/* The band comes from the feel package now (docs\54 D9).  It used to be a copy
+ * of CS2F_SpreadProfileResolve's thresholds (28.5-31.5 / 57-63.5 / 63.5-65.5)
+ * with a comment asking the next person to keep the two in step; when the
+ * module was re-calibrated the env page would have predicted a profile the
+ * spread layer did not use.  Asking is the only version that cannot drift. */
 int CS2U_EnvBandFor(float hz)
 {
-    if (hz >= 28.5 && hz <= 31.5)
-        return 30;
-    if (hz > 63.5 && hz <= 65.5)
-        return 64;
-    if (hz >= 57.0 && hz <= 63.5)
-        return 60;
-    return 0;
+    return CS2FE_ResolvedProfile(hz, CS2U_ENV_SEL_AUTO);
 }
 
-/* Re-derivation of the module's selector -> profile rule. */
+/* Selector -> profile, from the module's own rule.  The selector numbers are
+ * identical on both sides (CS2U_ENV_SEL_OFF/AUTO/30/60/64 ==
+ * CS2F_PROFILE_SELECT_*), which is what lets the value pass straight through;
+ * verify's env gates pin the mapping.  Without the package this answers 0
+ * (PROFILE_NONE), which is honest: nothing is compensating. */
 int CS2U_EnvResolveProfile(float hz, int requested)
 {
-    if (requested == CS2U_ENV_SEL_30)
-        return 30;
-    if (requested == CS2U_ENV_SEL_60)
-        return 60;
-    if (requested == CS2U_ENV_SEL_64)
-        return 64;
-    if (requested != CS2U_ENV_SEL_AUTO)
-        return 0;
-    return CS2U_EnvBandFor(hz);
+    return CS2FE_ResolvedProfile(hz, requested);
 }
 
 void CS2U_EnvBandName(int band, char[] out, int maxlen)
@@ -91,11 +83,11 @@ void CS2U_EnvBandName(int band, char[] out, int maxlen)
 
 void CS2U_EnvProfileText(int selector, char[] out, int maxlen)
 {
-    if (selector == CS2U_ENV_SEL_AUTO)      Format(out, maxlen, "自动（%d）", selector);
-    else if (selector == CS2U_ENV_SEL_30)   Format(out, maxlen, "强制 30（%d）", selector);
-    else if (selector == CS2U_ENV_SEL_60)   Format(out, maxlen, "强制 60（%d）", selector);
-    else if (selector == CS2U_ENV_SEL_64)   Format(out, maxlen, "强制 64（%d）", selector);
-    else                                    Format(out, maxlen, "关（%d）", selector);
+    if (selector == CS2U_ENV_SEL_AUTO)      Format(out, maxlen, "自动 auto（%d）", selector);
+    else if (selector == CS2U_ENV_SEL_30)   Format(out, maxlen, "强制 30 force（%d）", selector);
+    else if (selector == CS2U_ENV_SEL_60)   Format(out, maxlen, "强制 60 force（%d）", selector);
+    else if (selector == CS2U_ENV_SEL_64)   Format(out, maxlen, "强制 64 force（%d）", selector);
+    else                                    Format(out, maxlen, "关 off（%d）", selector);
 }
 
 /* Fill every g_*Env probe field.  Always called live: an admin can change the
@@ -118,7 +110,7 @@ void CS2U_EnvProbe()
 
     g_iEnvProfileCvar = CS2U_CvInt(CS2U_ENV_CVAR_PROFILE);
     g_iEnvProfileResolved = CS2U_EnvResolveProfile(g_fEnvHz, g_iEnvProfileCvar);
-    g_iEnvProfileCarried = CS2F_SpreadProfile();
+    g_iEnvProfileCarried = CS2FE_SpreadProfile();
     g_iEnvBand = CS2U_EnvBandFor(g_fEnvHz);
     CS2U_EnvBandName(g_iEnvBand, g_sEnvBandName, sizeof(g_sEnvBandName));
 }
@@ -210,22 +202,24 @@ void CS2U_EnvNote(int client, const char[] fmt, any ...)
     VFormat(g_sEnvLastMsg[client], sizeof(g_sEnvLastMsg[]), fmt, 3);
 }
 
-/* Compact host line for the menu row: "64.00 Hz ｜ 专用服 ｜ 32 槽 ｜ 0 人" */
+/* Compact host line for the menu row.  docs\56 phase 4c: bilingual, because this is
+ * one of the six rows the env page shows; the chat copy of the same probe prints the
+ * same words, so the two surfaces cannot drift. */
 void CS2U_EnvHostLine(char[] out, int maxlen)
 {
-    Format(out, maxlen, "%.2f Hz ｜ %s ｜ %d 槽 ｜ %d 人",
+    Format(out, maxlen, "%.2f Hz ｜ %s ｜ %d 槽 slots ｜ %d 人 players",
            g_fEnvHz + 0.0005,
-           g_bEnvDedicated ? "专用服" : "listen server",
+           g_bEnvDedicated ? "专用 dedicated" : "本机 listen",
            g_iEnvMaxPlayers, g_iEnvPlayers);
 }
 
-/* Compact profile line: "spread 关（0）→ 建议 强制 64（4）" */
+/* Compact profile line: "spread 强制 64 force（4）→ 建议 want 关 off（0）" */
 void CS2U_EnvProfileLine(char[] out, int maxlen)
 {
     char now[32], want[32];
     CS2U_EnvProfileText(g_iEnvProfileCvar, now, sizeof(now));
     CS2U_EnvProfileText(CS2U_EnvWantProfile(), want, sizeof(want));
-    Format(out, maxlen, "spread %s → 建议 %s", now, want);
+    Format(out, maxlen, "spread %s → 建议 want %s", now, want);
 }
 
 /* Full probe block.  Every line names its source, because the whole point of
@@ -598,9 +592,9 @@ void CS2U_EnvApplyStored()
         SetConVarInt(cv, g_iEnvPersistProfile);
         CS2U_Log("ENV-PROFILE-RECLAIM %d -> %d (stored adaptation)", now, g_iEnvPersistProfile);
     }
-    CS2U_Log("ENV-APPLY profile=%d adapted_hz=%.2f at=%s managed=39",
+    CS2U_Log("ENV-APPLY profile=%d adapted_hz=%.2f at=%s managed=%d",
              g_iEnvPersistProfile, g_fEnvPersistHz,
-             g_sEnvPersistAt[0] ? g_sEnvPersistAt : "(unknown)");
+             g_sEnvPersistAt[0] ? g_sEnvPersistAt : "(unknown)", g_iParamCount);
 }
 
 /* Report, never patch: if the tick rate moved since the adaptation, say so
@@ -648,7 +642,7 @@ void CS2U_EnvInit()
      * and silently did nothing for every action row; without a client there was
      * no way to catch it. */
     RegAdminCmd("sm_cs2u_menusel", Cmd_MenuSel, ADMFLAG_ROOT,
-                "Usage: sm_cs2u_menusel <env.detail|env.preview|env.apply|env.undo>[:page]  -- run one menu row through the menu dispatcher (no client needed).");
+                "Usage: sm_cs2u_menusel <info>  -- run ONE menu row through the real dispatcher (env.* / act:<id> / cyc:<idx>), no client needed. See docs\65 section 8.");
 
     CS2U_EnvProbe();
     CS2U_Log("ENV-PROBE hz=%.2f interval=%.6f dedicated=%d maxplayers=%d players=%d band=%d profile_cvar=%d profile_resolved=%d profile_carried=%d",
@@ -672,15 +666,69 @@ public Action Cmd_MenuSel(int client, int args)
 
     if (args < 1)
     {
-        CS2U_Reply(client, "用法 / Usage: sm_cs2u_menusel <env.detail|env.preview|env.apply|env.undo>[:page]");
+        CS2U_Reply(client, "用法 / Usage: sm_cs2u_menusel <info>   (env.* / act:<id> / cyc:<idx>)");
         return Plugin_Handled;
     }
 
     char info[64];
     GetCmdArg(1, info, sizeof(info));
 
-    if (!CS2U_EnvAction(client, info, false))
-        CS2U_Reply(client, "没有这一行 / unknown row: '%s'（目前只支持 env.* 行）", info);
+    /* 1.0.46 (docs\65 §8), measured the hard way: over RCON an argument containing
+     * ':' arrives TRUNCATED at the colon -- `sm_cs2u_menusel act:auth_log` reaches this
+     * function as "act" (reproduced 2026-12-12 13:31; `say hello:world` arrives whole,
+     * so it is the command-argument layer, not the RCON transport).  The two-word form
+     * `sm_cs2u_menusel act auth_log` is therefore the supported spelling for RCON;
+     * the single-word form stays for env rows, whose ids use a dot. */
+    if (args >= 2)
+    {
+        char kind[16], rest[48];
+        GetCmdArg(1, kind, sizeof(kind));
+        GetCmdArg(2, rest, sizeof(rest));
+        if (StrEqual(kind, "act", false))        Format(info, sizeof(info), "act:%s", rest);
+        else if (StrEqual(kind, "cyc", false))   Format(info, sizeof(info), "cyc:%s", rest);
+        else if (StrEqual(kind, "env", false))   Format(info, sizeof(info), "env.%s", rest);
+    }
+
+    /* 1.0.46 (docs\65 §8): one entry point for the three row kinds that DO something,
+     * so a single RCON sweep can answer "does every row of the menu actually do
+     * something?" without a human clicking 100 rows.  It runs the SAME code the menu
+     * uses -- CS2U_EnvAction for env rows, CS2U_DispatchAct for act rows,
+     * CS2U_ApplyParamCycle for cyc rows -- which is the whole point: a probe that had
+     * its own copy of the switch would prove nothing about the menu. */
+    if (StrContains(info, "env.", false) == 0)
+    {
+        if (!CS2U_EnvAction(client, info, false))
+            CS2U_Reply(client, "没有这一行 / unknown row: '%s'", info);
+        return Plugin_Handled;
+    }
+
+    if (StrContains(info, "act:", false) == 0)
+    {
+        char id[32];
+        strcopy(id, sizeof(id), info[4]);
+        int colon = StrContains(id, ":");
+        if (colon >= 0)
+            id[colon] = '\0';
+        int acted = CS2U_DispatchAct(client, id);
+        if (acted == CS2U_ACT_NONE)
+        {
+            /* The line a real click would have lost silently. */
+            CS2U_NoteUnhandled(client, "menusel", info);
+            CS2U_Reply(client, "没有分支 / no branch: '%s'（已记 MENU-UNHANDLED）", info);
+        }
+        else
+            CS2U_Reply(client, "%s -> 已执行 / ran", info);
+        return Plugin_Handled;
+    }
+
+    if (StrContains(info, "cyc:", false) == 0)
+    {
+        CS2U_ApplyParamCycle(client, StringToInt(info[4]));
+        CS2U_Reply(client, "%s -> 已循环 / cycled", info);
+        return Plugin_Handled;
+    }
+
+    CS2U_Reply(client, "这一行不是可执行行 / not an action row: '%s'（env.* / act:<id> / cyc:<idx> 才有动作）", info);
     return Plugin_Handled;
 }
 

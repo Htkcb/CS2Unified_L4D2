@@ -7,6 +7,10 @@
             // CPlayerMove::SetupMove wrapper (0x1024BCD0).  The per-player run
             // cap is written into m_flMaxspeed here, before the inner function
             // copies it into CMoveData+0x3C (0x1017FEFF).
+            // NOTE 2026-12-10 (binary-verified): 0x3C is m_flClientMaxSpeed (the raw
+            //   limit), NOT the effective cap.  The effective cap is 0x38 = MIN(0x3C, 0x38)
+            //   then x surface x constraint x velocity-modifier.  And VA 0x1024BCD0 is
+            //   build-bound: only the signature is a coordinate.  See docs\38.
             "CS2M_SetupMove"
             {
                 "library" "server"
@@ -16,6 +20,11 @@
             // L4D2 player actually runs (the base 0x100F58C0 got 0 hits on the
             // real path).  Post-hooked by cs2movement_duck_speed to replace the
             // engine's crouch speed (75) with the per-player CS2 value.
+            // NOTE 2026-12-10 (binary-verified): this function contains NO "duck -> 75"
+            //   store; its only mv+0x3C write is IN_SPEED = 100.0.  The crouch cap arrives
+            //   via player+0x1FFC -> SetupMove -> mv+0x3C.  A POST-hook writing 0x38 here
+            //   discards the surface/constraint/velocity-modifier factors; the correct
+            //   landing point is a PRE-hook writing 0x3C.  Details: docs\38 sections 3, 6.
             // Byte 0x2A is the SourceMod wildcard.
             "CS2M_CheckParams"
             {
@@ -35,6 +44,75 @@
             {
                 "library" "server"
                 "windows" "\x53\x8B\xDC\x83\xEC\x08\x83\xE4\xF0\x83\xC4\x04\x55\x8B\x6B\x04\x89\x6C\x24\x04\x8B\xEC\x0F\x57\xDB\x83\xEC\x2C\x56\x8B\xF1\x8B\x4E\x04\xF3\x0F\x10\x81\x14\x20\x00\x00"
+            }
+            // CGameMovement::CheckJumpButton (0x100F98C0) -- vtable sibling of
+            // FullWalkMove (0x100F9680) in the movement tables at 0x1060D964 /
+            // 0x1065F514 / 0x1068D6E4.  Body: water level > 1 -> vz = 100/80;
+            // otherwise vz = sqrt(2*sv_gravity*21.0) or the cached 268.328156,
+            // scaled by player+0x2180->+0x48, then FinishGravity and
+            // m_nButtons |= IN_JUMP.  20-byte prologue, 1 hit in the image.
+            // Read-only probe only (cs16jump_probe.smx); nothing ships on it yet.
+            "CS2M_CheckJump"
+            {
+                "library" "server"
+                "windows" "\x55\x8B\xEC\x51\x56\x8B\xF1\x8B\x4E\x04\x80\xB9\x84\x1C\x00\x00\x00\x74\x0E"
+            }
+            // CheckJumpButton override actually taken by the L4D2 survivor:
+            // FUN_1023a350, 870 B, same water-level branches (vz = 100/80) but
+            // the impulse is sqrt(_DAT_1065F620) * multiplier -- the cached
+            // 91200-style constant that explains the observed 301.993 takeoff.
+            // The base 0x100F98C0 above never fires on a live survivor jump
+            // (probe: pre=0 across 4 real jumps).  25-byte prologue, 1 hit.
+            "CS2M_CheckJumpCCS"
+            {
+                "library" "server"
+                "windows" "\x55\x8B\xEC\x83\xEC\x08\x56\x8B\xF1\x8B\x86\xE0\x07\x00\x00\x85\xC0\x74\x17\x80\xB8\x84\x1C\x00"
+            }
+            // Third jump slot, from the vtable at 0x1068D6E4 (the class whose
+            // ground-move entry is still 0x100F9680 but whose jump entry is
+            // FUN_102d7cb0, 366 B, no sqrt).  Candidate for the CTerror-class
+            // movement that survivors may actually run.  24-byte prologue, 1 hit.
+            "CS2M_CheckJumpTerror"
+            {
+                "library" "server"
+                "windows" "\x56\x8B\xF1\x8B\x86\x10\x08\x00\x00\x85\xC0\x74\x14\x80\xB8\x84\x1C\x00\x00\x00\x74\x0B\x8B\x76"
+            }
+            // The function that actually writes the survivor jump impulse, called
+            // by FUN_102d7cb0 when it accepts a jump:
+            //   *(mv+0x48) = sqrt(_DAT_1068D798 * _DAT_1068D790) * multiplier
+            // (with a duck-jump correction on the radicand).  Hooking this post
+            // is the usable K4 injection point; writing at 0x102d7cb0 is
+            // overwritten by this call.  24-byte prologue, 1 hit.
+            "CS2M_JumpImpulse"
+            {
+                "library" "server"
+                "windows" "\x55\x8B\xEC\x83\xEC\x10\x56\x8B\xF1\x8B\x06\x8B\x90\xFC\x00\x00\x00\x57\x6A\x00\xFF\xD2\x8B\x8E"
+            }
+            // CPlayerMove vtable slots around the SetupMove wrapper (0x10662F40..50).
+            // server.dll does NOT load at its preferred base (probe read mz=0 at
+            // 0x10000000), so these must be resolved by signature, never by VA.
+            // 0x1024BC90 (34 B) / 0x1024BD40 (81 B) / 0x1024BDA0 (215 B) and the
+            // 869 B 0x101802F0 are the candidates for RunCommand / ProcessMovement /
+            // FinishMove in the velocity differential.
+            "CS2M_MoveA"
+            {
+                "library" "server"
+                "windows" "\x55\x8B\xEC\xF6\x45\x08\x01\x56\x8B\xF1\xC7\x06\xFC\xE6\x62\x10\x74\x09\x56\xE8\x08\x55\xDB\xFF"
+            }
+            "CS2M_MoveB"
+            {
+                "library" "server"
+                "windows" "\x55\x8B\xEC\x53\x56\x8B\x75\x08\x57\x8B\x7D\x0C\x8B\xD9\x8B\x03\x8B\x50\x10\x57\x56\xFF\xD2\x8B"
+            }
+            "CS2M_MoveC"
+            {
+                "library" "server"
+                "windows" "\x55\x8B\xEC\x53\x8B\x5D\x0C\x56\x8B\x75\x08\x57\x8B\x7D\x10\x57\x53\x56\xE8\xB9\x44\xF3\xFF\x8B"
+            }
+            "CS2M_MoveD"
+            {
+                "library" "server"
+                "windows" "\x55\x8B\xEC\x51\x56\x57\x8B\x7D\x08\x89\x4D\xFC\x85\xFF\x74\x14\x8B\x07\x8B\x90\x68\x01\x00\x00"
             }
         }
     }
