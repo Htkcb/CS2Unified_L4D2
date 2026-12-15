@@ -14,7 +14,7 @@
       left4dead2/cfg/sourcemod/cs2movement.cfg     the movement layer's cfg
       left4dead2/addons/cs2feel_r2_plugin.vpk      the data-layer VPK
       client/                                       optional client module + launcher
-      INSTALL.md, LICENSE, NOTICE                   what to read before installing
+      INSTALL.md, LICENSE, NOTICE, README.md, README.en.md  what to read before installing
 
     Not shipped: docs\, tests\, tools\, src\, patches\, HANDOVER.md, MEMORY.md,
     AGENTS.md, build\ scratch, and every analysis script.  Those are development
@@ -99,7 +99,7 @@ if (Test-Path $client) { Copy-Item $client (Join-Path $Stage 'client') -Recurse 
 $install = Get-Content (Join-Path $PSScriptRoot 'INSTALL_TEMPLATE.md') -Raw -Encoding UTF8
 $install = $install.Replace('@VERSION@', $Version)
 [IO.File]::WriteAllText((Join-Path $Stage 'INSTALL.md'), $install, (New-Object System.Text.UTF8Encoding($false)))
-foreach ($f in 'LICENSE', 'NOTICE', 'README.md', 'README.zh-CN.md') {
+foreach ($f in 'LICENSE', 'NOTICE', 'README.md', 'README.en.md') {
     $srcf = Join-Path $ProjectRoot $f
     if (Test-Path -LiteralPath $srcf) { Copy-Item $srcf (Join-Path $Stage $f) -Force }
 }

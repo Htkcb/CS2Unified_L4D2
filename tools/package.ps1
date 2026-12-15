@@ -7,7 +7,7 @@
 
       <stage>/left4dead2/...        ready-to-copy server tree
       <stage>/build/configs/gamedata/addon/tools   for tools\deploy.ps1
-      <stage>/docs, README.md, INSTALL.md, LICENSE, NOTICE
+      <stage>/docs, README.md, README.en.md, INSTALL.md, LICENSE, NOTICE
 
     and writes dist\CS2Unified_L4D2-v<version>-<date>.zip plus a .sha256.
 
@@ -130,7 +130,7 @@ if (-not $WithEvidence) {
         }
     }
 }
-foreach ($f in 'README.md', 'README.zh-CN.md', 'LICENSE', 'NOTICE') {
+foreach ($f in 'README.md', 'README.en.md', 'LICENSE', 'NOTICE') {
     Copy-Item (Join-Path $ProjectRoot $f) (Join-Path $Stage $f) -Force
 }
 # HANDOVER.md is excluded unless -WithHandover (review P1-14): 165 KB of build history

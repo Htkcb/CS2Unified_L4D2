@@ -20,7 +20,7 @@
 | `addon/addoninfo.txt`、`addon/cs2feel_r2_plugin.vpk` | cs2feel 上游发布物 | 见 §4（包含基于 Valve 武器脚本的修改版） | 未修改 VPK 内容 |
 | `client/`、`client_src/cs2u_client/` | 本项目编写 | GPL-3.0 | 可选客户端原生模块与外部启动器 |
 | `tools/*.ps1`、`tests/*` | 本项目编写（部分测试脚本源自开发期并已参数化） | GPL-3.0 | 移除了个人路径、固定主机地址与凭据文件依赖 |
-| `README.md`、`README.zh-CN.md`、`docs/*`、`NOTICE` | 本项目编写（`LICENSE` 除外） | GPL-3.0 | 公开面向的文档 |
+| `README.md`、`README.en.md`、`docs/*`、`NOTICE` | 本项目编写（`LICENSE` 除外） | GPL-3.0 | 公开面向的文档 |
 
 说明：公开仓库的 `src/` 是已生成好的规范源码快照；上游同步脚本及私有 patch 链不随公开仓库分发。
 

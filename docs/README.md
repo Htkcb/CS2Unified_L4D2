@@ -14,4 +14,4 @@
 | [release/PLAYER_RELEASE.md](release/PLAYER_RELEASE.md) | **游玩版相对开发主线 `main` 的裁剪记录与版本沿革** |
 | [release/LEGACY_V1.0.82_DEV_SNAPSHOT.md](release/LEGACY_V1.0.82_DEV_SNAPSHOT.md) | 保留的旧标签 `v1.0.82` 标记为开发主线快照（非玩家版） |
 
-项目根目录：[README.zh-CN.md](../README.zh-CN.md) / [README.md](../README.md)；参与方式：[CONTRIBUTING.md](../CONTRIBUTING.md)；安全问题：[SECURITY.md](../SECURITY.md)。
+项目根目录：[README.md](../README.md)（简体中文） / [README.en.md](../README.en.md)（English）；参与方式：[CONTRIBUTING.md](../CONTRIBUTING.md)；安全问题：[SECURITY.md](../SECURITY.md)。
