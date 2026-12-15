@@ -1,4 +1,4 @@
-/**
+﻿/**
  * cs16movement_shared.sp -- declarations for the CS 1.6 movement model.
  *
  * See docs/17_cs1.6movement_步骤4_实现计划.md for the file map and the phase
@@ -48,13 +48,6 @@ int  g_iCS16PlayerAddr[MAXPLAYERS + 1];
 float g_fCS16Wish[MAXPLAYERS + 1][3];
 int   g_iCS16Buttons[MAXPLAYERS + 1];
 
-/* K1 replay trace (docs\35 §12): a bounded per-tick record of the REAL input --
- * the view yaw the runcmd carried, the buttons, and the velocity the module is
- * about to write.  Offline recomputes so far had to assume a uniform view
- * rotation; with this they are fed the sequence that actually happened, which is
- * the only way to tell an actuator artefact from a model one. */
-int   g_iCS16TraceTicks[MAXPLAYERS + 1];
-int   g_iCS16TraceNum[MAXPLAYERS + 1];
 float g_fCS16ViewYaw[MAXPLAYERS + 1];
 bool  g_bCS16Moving[MAXPLAYERS + 1];
 float g_fCS16LastMax[MAXPLAYERS + 1];
@@ -66,7 +59,7 @@ float g_fCS16Base[MAXPLAYERS + 1];
 
 /* Measurement (P2 verification): the server is the only place a speed can be
  * read without trusting the client's HUD.  Peaks are per-client and reset on a
- * model switch or by sm_cs16_stats reset, so K1/K9 read as "this run". */
+ * model switch, so K1/K9 read as "this run". */
 float g_fCS16Peak[MAXPLAYERS + 1];
 float g_fCS16LastSpeed[MAXPLAYERS + 1];
 float g_fCS16LastTarget[MAXPLAYERS + 1];
@@ -147,16 +140,13 @@ ConVar g_cvCS16Friction = null;
 ConVar g_cvCS16StopSpeed = null;
 ConVar g_cvCS16MaxVelocity = null;
 ConVar g_cvCS16JumpSpeed = null;
-/* docs\73 §8.7: periodic stats dump (seconds; 0 = off). */
-ConVar g_cvCS16StatsEvery = null;
 
 /* docs\73 §8.7: how often an engine crouch cap was refused as a new base (the
- * local-host double-duckmult bug).  Read back by sm_cs16_stats as capref=. */
+ * local-host double-duckmult bug). */
 int g_iCS16BaseCapRefused = 0;
 ConVar g_cvCS16DuckMult = null;
 ConVar g_cvCS16AirStanding = null;
 ConVar g_cvCS16Weapons = null;
-ConVar g_cvCS16Debug = null;
 /* Engine ceiling written to a cs1.6 client's m_flMaxspeed.  It must sit ABOVE
  * the weapon speed or prestrafe cannot exceed it, and it must never be applied
  * as a global sv_* value: a global cap is what would clamp a Charger's
@@ -180,17 +170,6 @@ int    g_iCS16EdgeSolid[MAXPLAYERS + 1];
 /* Probes that bailed out because the wish vector was empty: on its own this
  * looks identical to "the ray always hits", so it gets its own counter. */
 int    g_iCS16EdgeNoWish[MAXPLAYERS + 1];
-
-/* Test-only forced wish (ROOT command sm_cs16_forcewish).  The keyboard cannot
- * be delivered reliably on this host (letters are eaten by the IME), so the
- * tick path is exercised by injecting a wish vector for a bounded number of
- * ticks.  Default 0 = never active; it is a measurement hook, not a feature.
- * 1.0.23: the bound is enforced by the command, not trusted from its argument. */
-#define CS16_FORCEWISH_MAX_TICKS 600
-float  g_fCS16ForceWish[MAXPLAYERS + 1][3];
-int    g_iCS16ForceTicks[MAXPLAYERS + 1];
-/* Index inside the armed window, for the per-tick FTICK telemetry (1.0.26, K8). */
-int    g_iCS16ForceTickNum[MAXPLAYERS + 1];
 
 /* K4 (docs\20 §11): the engine's own survivor impulse, sqrt(57.0 * 1600.0).
  * A post detour on the function that writes it replaces this with the CS 1.6
@@ -266,16 +245,9 @@ ConVar g_cvCS16EngineFriction = null;
  * player still moves at the engine's speed. */
 ConVar g_cvCS16VelHook = null;
 DynamicDetour g_hCS16FricDetour = null;
-int   g_iCS16FricWrites = 0;
 /* docs\39 §4.3: how many pre-hook writes used the CURRENT tick's model value
  * instead of last tick's.  0 means the engine step always arrives before the
  * model's own think, which makes the hand-over a no-op and says so out loud. */
-int   g_iCS16PreFreshWrites = 0;
-/* Incremented on every ENTRY to the velocity hook, before any gating, so a zero
- * here proves the engine never calls the hooked function (docs\31 §8.7d). */
-int   g_iCS16FricSeen = 0;
-int   g_iCS16FricThis = 0;
-int   g_iCS16FricCli  = 0;
 
 /* Delivery servo (docs\31 §8.7f).
  *
@@ -291,57 +263,13 @@ int   g_iCS16FricCli  = 0;
  * maxspeed, surface friction, duck state and frametime, and reproducing them
  * analytically would be a second movement implementation to keep in sync with
  * the engine's.  A one-tick-delayed ratio cannot drift out of sync. */
-/* Per-slot vtable probe switch (docs\31 §8.7f.2). */
-ConVar g_cvCS16VtProbe = null;
-ConVar g_cvCS16VelServo = null;
-ConVar g_cvCS16VelGain  = null;
 
-/* P-A (docs\62 §三): vertical write probe on the move itself.  Declared here
- * because the command handler (cs16movement.sp) is included before the physics
- * file that uses them. */
-ConVar g_cvCS16MvLift  = null;
-ConVar g_cvCS16MvLiftH = null;
 
-/* B-1 (docs\66 §五): can a SERVER-INJECTED IN_JUMP reach the engine's jump
- * function?  docs\65 §3.3 measured that the server cannot lift a player by any
- * write it tried, and docs\66 closed the last candidate (the move's own vertical
- * fields).  What is left is the one write point that IS proven: the jump
- * function's post detour -- which needs a real `IN_JUMP` in the command.  So the
- * question becomes whether OR-ing the bit into `buttons` in OnPlayerRunCmd makes
- * the engine treat it as a press, or whether the engine reads the command it
- * built before SourceMod touched it.  That is measured, never assumed. */
-ConVar g_cvCS16FakeJump = null;
-int    g_iCS16FakeJump[MAXPLAYERS + 1];
-int    g_iCS16FakeJumpFires = 0;
-
-/* P-B needs the other half of the same capability: a keyboard-free crouch tap.
- * The duck pop is defined by a RELEASE edge (docs\62 §1.1), so a test that can
- * only press the button proves nothing.  This injects IN_DUCK for N commands and
- * then stops -- the release edge is then produced by the engine's own command
- * stream, exactly as it would be for a human letting go. */
-ConVar g_cvCS16FakeDuck = null;
-int    g_iCS16FakeDuck[MAXPLAYERS + 1];
-int    g_iCS16FakeDuckFires = 0;
-/* 2026-12-14: auto-pop in modes 0/2 is a direct landing-tick IN_JUMP with the duck
- * key still held (the synthetic duck press-release cycle cost ~22 ticks of ground
- * time and was rejected).  True = this pop is that direct held-duck jump, so the
+/* 1.0.82 (main): auto-pop in modes 0/2 is a direct landing-tick IN_JUMP with the
+ * duck key still held.  True = this pop is that direct held-duck jump, so the
  * height channel credits the engine's un-crouch with CS16_POP_NATIVE instead of
  * treating it as a release-edge pop.  Consumed once by the detour / PopConstArm. */
 bool   g_bCS16PopDirect[MAXPLAYERS + 1];
-
-/* P-E follow-up (docs\66 §5.4.3): the HORIZONTAL half could not be measured
- * because sm_cs16_forcewish writes the model's wish, not the command's movement
- * buttons -- the engine then treats the player as having no input and friction
- * drags them to ~36 u/s (measured: speed=250 vs dsp=36 on the same tick).
- *
- * So drive it the way B-1 drove the jump: press the actual button.  IN_FORWARD
- * makes the ENGINE build the wish from the player's own view angles, which is
- * exactly the path a human uses.  Direction is therefore whatever the player is
- * looking at -- fine for "does it move at full speed", and the reason this is a
- * measurement primitive rather than a steering API. */
-ConVar g_cvCS16FakeMove = null;
-int    g_iCS16FakeMove[MAXPLAYERS + 1];
-int    g_iCS16FakeMoveFires = 0;
 
 /* P-B measured baseline (docs\66 §5.2): a takeoff from a half-duck release
  * lifts the player by ~16.5 u BEFORE any impulse of ours, because the engine
@@ -371,7 +299,7 @@ ConVar g_cvCS16PopNative = null;
  * pays only the difference -- 18 u total, 0.25 s airtime, the value that was
  * acceptance-tested), 1 = VELOCITY (the impulse pays the whole height -- ~37 u,
  * 0.52 s airtime, the shape CS 1.6 has and the airtime MCJ needs).  Owner's call
- * 2026-12-12: both live, switchable from the cs1.6 page. */
+ * 2026-12-12: both live, switchable from the duck-pop section of the cs2 movement menu. */
 /* JUMP BUFFER (docs\66 §5.9, owner 2026-12-12): widen the LANDING side of the
  * jump timing, which is what a bhop chain actually eats.
  *
@@ -444,6 +372,33 @@ int    g_iCS16BhopEdge[MAXPLAYERS + 1];
 int    g_iCS16BhopSrc[MAXPLAYERS + 1];     /* 0 none / 1 auto (all) / 2 own key */
 int    g_iCS16BhopFires = 0;
 int    g_iCS16BhopHoldFires[MAXPLAYERS + 1];
+/* 1.0.75 (player-release): the cs2-model mirror of the bhop assist pair.  The
+ * cs1.6 model drives g_iCS16BhopEdge from CS16_OnRunCmd/OnPostThink; the cs2
+ * model never reaches those, so the same landing -> release -> press machine has
+ * its own state here, fed from the cs2 entry's OnPlayerRunCmd wrapper. */
+int    g_iCS2BhopEdge[MAXPLAYERS + 1];
+bool   g_bCS2BhopLastGround[MAXPLAYERS + 1];
+bool   g_bCS2BhopGroundValid[MAXPLAYERS + 1];
+int    g_iCS2BhopLastButtons[MAXPLAYERS + 1];
+/* 1.0.86: the client's raw buttons for this command, captured before the pop
+ * helper injects IN_JUMP.  The bhop helper must not mistake a pop's injected
+ * jump for the player holding the jump key (which made the bhop switch cancel
+ * the duck auto-pop when both were enabled). */
+int    g_iCS2AssistRawButtons[MAXPLAYERS + 1];
+int    g_iCS2BhopFires = 0;
+/* 1.0.77 (player-release): cs2-model duck-pop mirror state.  Pop request used to
+ * be raised only inside CS16_OnRunCmd via CS16_TrackDuckIntent, which the cs2
+ * path never reaches; the cs2 path tracks its own half-duck release here and
+ * hands the pop to the same jump detour / one-tick height channel. */
+bool   g_bCS2DuckHeld[MAXPLAYERS + 1];
+int    g_iCS2DuckStartTick[MAXPLAYERS + 1];
+bool   g_bCS2PopRequest[MAXPLAYERS + 1];
+/* 1.0.84: the cs2 model's own landing -> auto-pop request (hold/auto scopes),
+ * mirroring g_bCS16AutoPopRequest on the cs1.6 path. */
+bool   g_bCS2AutoPopRequest[MAXPLAYERS + 1];
+bool   g_bCS2PopLastGround[MAXPLAYERS + 1];
+bool   g_bCS2PopGroundValid[MAXPLAYERS + 1];
+int    g_iCS2PopLastButtons[MAXPLAYERS + 1];
 bool   g_bCS16AutoPopRequest[MAXPLAYERS + 1];
 /* WHO asked for the pending pop: 0 = nobody, 1 = pop_auto (applies to all), 2 = the
  * player's own duck key.  Tracked per client because the delivery must know whether
@@ -484,12 +439,6 @@ int    g_iCS16JumpKind[MAXPLAYERS + 1];     /* 0 NJ / 1 CJ / 2 DCJ / 3 MCJ */
  * and two per-client counters, all default off. */
 ConVar g_cvCS16DuckPopAir = null;
 ConVar g_cvCS16DuckPopAirTicks = null;
-/* docs\73 §8.16: per-tick air probe (model self-report vs the engine's m_vecVelocity). */
-ConVar g_cvCS16AirProbe = null;
-/* docs\73 section 8.20: per-tick SPEED probe (ground included).  The 1 Hz stats dump
- * cannot see a friction stop (250 -> 0 in ~0.25 s at friction 4), so the decay has to
- * be sampled per tick. */
-ConVar g_cvCS16SpeedProbe = null;
 /* docs\73 section 8.17: air PATH length per jump.  len/tdt is an ENDPOINT rate, so a
  * strafing flight (a curve) reports LESS than it flew -- that made an earlier round
  * read "the cap does nothing".  Path length is accumulated per tick from origins. */
@@ -508,27 +457,16 @@ float  g_fCS16VelWrote[MAXPLAYERS + 1];   /* horizontal speed written last tick 
 float  g_fCS16VelDsp[MAXPLAYERS + 1];     /* horizontal displacement speed seen */
 float  g_fCS16VelPos[MAXPLAYERS + 1][3];  /* CMoveData origin at the last entry */
 bool   g_bCS16VelPosValid[MAXPLAYERS + 1];
-int    g_iCS16VelServoTicks = 0;
-/* Samples rejected because the realised displacement did not move while the
- * write did: the engine clamped, so the ratio is not a friction factor. */
-int    g_iCS16VelSat = 0;
-/* Consecutive settled ticks in which the player did not get the speed the model
- * asked for; 16 in a row ends a "the engine is clamping" episode. */
-int    g_iCS16VelMissRun[MAXPLAYERS + 1];
 
 ConVar g_cvCS16JumpImpulse = null;
 DynamicDetour g_hCS16JumpDetour = null;
 bool  g_bCS16JumpHookReady = false;
 int   g_iCS16JumpWrites = 0;
-int   g_iCS16JumpLogged = 0;
 int   g_iCS16JumpSkipped = 0;
 
 /* classname -> cs1.6 weapon speed (configs/cs16movement_weapons.cfg). */
 StringMap g_hCS16Weapons = null;
 
-/* Test-bed anchor: recorded with sm_cs16_anchor, restored by sm_cs16_reset so
- * every measurement starts from the same spot (a run that reaches the end of
- * the road measures the map, not the model). */
 float g_fCS16LastVel[MAXPLAYERS + 1][3];
 /* Set once PostThink has produced a velocity for this client: the friction
  * pre-hook only pushes a value that the model actually computed. */
@@ -537,9 +475,8 @@ bool  g_bCS16VelValid[MAXPLAYERS + 1];
  * client command; the FullWalkMove pre-hook is whatever the engine does per step.
  * Counting both against the game tick is what decides whether the write-back can
  * move into that pre-hook, so nothing in the next round has to rest on a guess.
- * Read with `sm_cs16_callrate` (two calls bracket the window). */
-int   g_iCS16PreCalls[MAXPLAYERS + 1];
-int   g_iCS16PostCalls[MAXPLAYERS + 1];
+ * (The counting command itself was a development instrument and is not in the
+ * player build.) */
 
 /* docs\39 §4 -- the write-back moves to the per-usercmd pre-hook, so the physics
  * step is allowed to be once per game tick.
@@ -561,28 +498,21 @@ float g_fCS16Want[MAXPLAYERS + 1][3];
 int   g_iCS16WantTick[MAXPLAYERS + 1];
 bool  g_bCS16WantValid[MAXPLAYERS + 1];
 int   g_iCS16LastPhysTick[MAXPLAYERS + 1];
-int   g_iCS16PhysTicks[MAXPLAYERS + 1];
-int   g_iCS16RepeatTicks[MAXPLAYERS + 1];
-int   g_iCS16GapTicks[MAXPLAYERS + 1];
 
 /* A gap larger than this is not a missed tick but a spawn, a teleport or a model
  * switch; integrating it would apply seconds of friction in one step. */
 #define CS16_MAX_TICK_GAP 4
-float g_fCS16AnchorPos[MAXPLAYERS + 1][3];
-float g_fCS16AnchorAng[MAXPLAYERS + 1][3];
-bool  g_bCS16Anchor[MAXPLAYERS + 1];
 
 /* Position channel (docs\31 C-1).  The per-tick horizontal "speed" this module
  * reports is the value it WROTE, so it cannot prove the player moved: the
  * engine integrated the position with its own friction and acceleration in the
  * same tick.  dsp = |origin - lastOrigin| / dt is the only figure a cross-engine
- * comparison may use; g_fCS16PosPeak keeps its run maximum so sm_cs16_stats can
- * print it next to the reported peak and the two can be compared directly. */
+ * comparison may use; g_fCS16PosPeak keeps its run maximum so a cross-engine
+ * comparison can put it next to the reported peak directly. */
 float g_fCS16LastOrigin[MAXPLAYERS + 1][3];
 /* When the position channel last sampled this client, in game time: the frame
  * callback is NOT the tick, so the interval has to be measured (docs\31 8.7i). */
 float g_fCS16LastSample[MAXPLAYERS + 1];
-float  g_fCS16ParityNext[MAXPLAYERS + 1];
 bool  g_bCS16OriginValid[MAXPLAYERS + 1];
 float g_fCS16PosPeak[MAXPLAYERS + 1];
 

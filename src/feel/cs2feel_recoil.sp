@@ -77,8 +77,8 @@
  *   no gamedata either
  *       -> NONE: recoil/ballistics stop writing and the native kick stays.
  *
- * The three-way outcome is reported by sm_cs2feel_status and by the
- * PUNCH-SITE-* log words.  Nothing here writes a probe value into the player.
+ * The three-way outcome is reported by sm_cs2feel_status.  Nothing here writes a
+ * probe value into the player.
  * ------------------------------------------------------------------------- */
 #define CS2F_PUNCH_OFFSET_EXPECTED   6836   /* 0x1AB4, docs\38 section 1 */
 #define CS2F_PUNCH_SITE_NONE         0
@@ -108,7 +108,6 @@ float g_fRecoilScale = 1.0;
 /* TV-24 / plan B: camera(view) punch scale applied AFTER scale and curve compensation.
    1.0 is the neutral legacy behaviour (0.5.0-m8); 0.055 is the CS2 view punch. */
 float g_fRecoilViewScale = 1.0;
-bool  g_bRecoilLog = false;
 bool  g_bRecoilDecay = true;
 float g_fRecoilDecayRate = 4.605;     /* 1/s; CS2 measured 0.0720 per 64 Hz tick (TV-71) */
 float g_fRecoilDecayDelay = 0.1334;   /* s; CS2 0.109 s, raised to 4/30 tick for L4D2 (TV-71) */
@@ -172,24 +171,18 @@ void CS2F_PunchSiteEnsure()
     if (net >= 0 && net == g_iPunchOffset)
     {
         g_iPunchSite = CS2F_PUNCH_SITE_RAW;
-        LogRecoil("PUNCH-SITE-VERIFIED channel=raw offset=%d", g_iPunchOffset);
     }
     else if (net >= 0)
     {
         g_iPunchSite = CS2F_PUNCH_SITE_NET;
-        LogRecoil("PUNCH-SITE-MISMATCH gamedata=%d netprop=%d channel=net",
-                  g_iPunchOffset, net);
     }
     else if (g_iPunchOffset >= 0)
     {
         g_iPunchSite = CS2F_PUNCH_SITE_UNCHECKED;
-        LogRecoil("PUNCH-SITE-UNVERIFIED gamedata=%d netprop=-1 channel=raw",
-                  g_iPunchOffset);
     }
     else
     {
         g_iPunchSite = CS2F_PUNCH_SITE_NONE;
-        LogRecoil("PUNCH-SITE-MISSING gamedata=-1 netprop=-1 recoil/ballistics stay off");
     }
 }
 
@@ -384,13 +377,12 @@ public void CS2F_RecoilOnWeaponFire(Handle event, const char[] name, bool dontBr
         g_iRecoilFired[client]++;
 }
 
-void CS2F_RecoilConfigure(int mode, float scale, bool logOn, bool decayOn, float rate, float delay,
+void CS2F_RecoilConfigure(int mode, float scale, bool decayOn, float rate, float delay,
                           float viewScale)
 {
     g_iRecoilMode = (mode == CS2F_RECOIL_MODE_ON) ? CS2F_RECOIL_MODE_ON : CS2F_RECOIL_MODE_OFF;
     g_fRecoilScale = (scale > 0.0) ? scale : 1.0;
     g_fRecoilViewScale = (viewScale >= 0.0) ? viewScale : 1.0;
-    g_bRecoilLog = logOn;
     g_bRecoilDecay = decayOn;
     g_fRecoilDecayRate = (rate > 0.0) ? rate : 4.605;
     g_fRecoilDecayDelay = (delay >= 0.0) ? delay : 0.1334;
@@ -409,11 +401,6 @@ float CS2F_RecoilScaleValue()
 float CS2F_RecoilViewScaleValue()
 {
     return g_fRecoilViewScale;
-}
-
-bool CS2F_RecoilLogEnabled()
-{
-    return g_bRecoilLog;
 }
 
 bool CS2F_RecoilDecayEnabled()
@@ -581,7 +568,7 @@ void CS2F_RecoilOnRunCmd(int client)
         float dt = now - g_fRecoilLastShot[client];
         if (dt < 0.04 || dt > 0.30)
             dt = 0.1;                        /* fall back to the 600 RPM cadence */
-        CS2F_RecoilApplyBatch(client, id, cls, count, shots, dt);
+        CS2F_RecoilApplyBatch(client, id, count, shots, dt);
         g_fRecoilLastShot[client] = now;
         g_fRecoilLastUpdate[client] = now;
     }
@@ -590,7 +577,7 @@ void CS2F_RecoilOnRunCmd(int client)
 }
 
 /* TR-53: apply a batch of detected shots (clip decrease or weapon_fire events). */
-void CS2F_RecoilApplyBatch(int client, int id, const char[] cls, int count, int shots, float dt)
+void CS2F_RecoilApplyBatch(int client, int id, int count, int shots, float dt)
 {
     bool viewOnly = CS2F_ConfigPunchViewOnly(id);
     for (int i = 0; i < shots; i++)
@@ -611,18 +598,12 @@ void CS2F_RecoilApplyBatch(int client, int id, const char[] cls, int count, int 
         {
             row = CS2F_PunchRowWrap(rawRow, count, cycle, g_bRecoilWrap);
         }
-        if (g_bRecoilLog)
-        {
-            LogRecoil("M5-CYCLE client=%d weapon=%s shot=%d raw_row=%d row=%d count=%d cycle=%d wrap=%d viewonly=%d",
-                      client, cls, g_iRecoilShot[client], rawRow, row, count, cycle,
-                      g_bRecoilWrap ? 1 : 0, viewOnly ? 1 : 0);
-        }
-        CS2F_RecoilApply(client, id, cls, g_iRecoilShot[client], row, count, dt);
+        CS2F_RecoilApply(client, id, row, count, dt);
         g_fRecoilIndex[client] += 1.0;
     }
 }
 
-void CS2F_RecoilApply(int client, int id, const char[] cls, int shot, int row, int count, float dt)
+void CS2F_RecoilApply(int client, int id, int row, int count, float dt)
 {
     if (!CS2F_RecoilShouldWrite(row, count))
         return;
@@ -659,314 +640,4 @@ void CS2F_RecoilApply(int client, int id, const char[] cls, int shot, int row, i
     vec[2] = 0.0;
 
     CS2F_PunchWrite(client, vec);
-
-    if (g_bRecoilLog)
-    {
-        float back[3];
-        CS2F_PunchRead(client, back);
-        LogRecoil("M5-INDEX client=%d shot=%d index=%.5f row=%d dt=%.4f",
-                  client, shot, g_fRecoilIndex[client], row, dt);
-        LogRecoil("M5-WRITE client=%d weapon=%s shot=%d row=%d tx=%.6f ty=%.6f rx=%.6f ry=%.6f",
-                  client, cls, shot, row, vec[0], vec[1], back[0], back[1]);
-    }
-}
-
-/* ---- deterministic self-test -------------------------------------------- */
-
-int CS2F_RecoilSelfTest(char[] report, int maxlen)
-{
-    int checks = 0;
-    int fails = 0;
-    char detail[256];
-    detail[0] = '\0';
-
-    checks++;
-    if (CS2F_RecoilRowForShot(1) != 0 || CS2F_RecoilRowForShot(5) != 4)
-    {
-        fails++;
-        StrCat(detail, sizeof(detail), "row_map ");
-    }
-
-    checks++;
-    if (!CS2F_RecoilShouldWrite(0, 30) || !CS2F_RecoilShouldWrite(29, 30))
-    {
-        fails++;
-        StrCat(detail, sizeof(detail), "write_in_range ");
-    }
-
-    checks++;
-    if (CS2F_RecoilShouldWrite(30, 30) || CS2F_RecoilShouldWrite(-1, 30))
-    {
-        fails++;
-        StrCat(detail, sizeof(detail), "write_out_of_range ");
-    }
-
-    checks++;
-    if (CS2F_RecoilShouldWrite(0, 0))
-    {
-        fails++;
-        StrCat(detail, sizeof(detail), "empty_table ");
-    }
-
-    checks++;
-    if (FloatAbs(CS2F_RecoilScale(-0.5, 0.5) + 0.25) > 1.0e-6)
-    {
-        fails++;
-        StrCat(detail, sizeof(detail), "scale ");
-    }
-
-    checks++;
-    /* TV-24: 3.0 * 0.055 = 0.165 */
-    if (FloatAbs(CS2F_RecoilViewApply(3.0, 0.055) - 0.165) > 1.0e-6)
-    {
-        fails++;
-        StrCat(detail, sizeof(detail), "view_apply_small ");
-    }
-
-    checks++;
-    /* TV-24: 26.0 * 0.055 = 1.43 */
-    if (FloatAbs(CS2F_RecoilViewApply(26.0, 0.055) - 1.43) > 1.0e-6)
-    {
-        fails++;
-        StrCat(detail, sizeof(detail), "view_apply_large ");
-    }
-
-    checks++;
-    /* neutral 1.0 must be exactly the identity (bit-identical legacy write) */
-    if (CS2F_RecoilViewApply(3.0, 1.0) != 3.0
-        || CS2F_RecoilViewApply(-2.5, 1.0) != -2.5
-        || CS2F_RecoilViewApply(0.0, 1.0) != 0.0)
-    {
-        fails++;
-        StrCat(detail, sizeof(detail), "view_identity ");
-    }
-
-    Format(report, maxlen, "RECOILTEST %s checks=%d fails=%d %s",
-           (fails == 0) ? "PASS" : "FAIL", checks, fails, detail);
-    return fails;
-}
-
-/**
- * TR-49 / TV-95: the two-segment wrap mapping.  Reported as a separate WRAPTEST line
- * so the historical RECOILTEST/BALLISTICSTEST check counts (asserted by the older
- * bench runners) stay untouched.
- */
-int CS2F_RecoilWrapSelfTest(char[] report, int maxlen)
-{
-    int checks = 0;
-    int fails = 0;
-    char detail[256];
-    detail[0] = '\0';
-
-    /* inside the table the wrap is the identity (rows 0..127 for count=128, cycle=64) */
-    checks++;
-    if (CS2F_PunchRowWrap(0, 128, 64, true) != 0
-        || CS2F_PunchRowWrap(63, 128, 64, true) != 63
-        || CS2F_PunchRowWrap(64, 128, 64, true) != 64
-        || CS2F_PunchRowWrap(127, 128, 64, true) != 127)
-    {
-        fails++;
-        StrCat(detail, sizeof(detail), "inside ");
-    }
-
-    /* beyond the table the row folds back into the measured steady cycle */
-    checks++;
-    if (CS2F_PunchRowWrap(128, 128, 64, true) != 64
-        || CS2F_PunchRowWrap(129, 128, 64, true) != 65
-        || CS2F_PunchRowWrap(191, 128, 64, true) != 127
-        || CS2F_PunchRowWrap(192, 128, 64, true) != 64
-        || CS2F_PunchRowWrap(255, 128, 64, true) != 127
-        || CS2F_PunchRowWrap(256, 128, 64, true) != 64)
-    {
-        fails++;
-        StrCat(detail, sizeof(detail), "fold ");
-    }
-
-    /* wrap off / single-segment table = legacy identity */
-    checks++;
-    if (CS2F_PunchRowWrap(128, 128, 64, false) != 128
-        || CS2F_PunchRowWrap(70, 64, 0, true) != 70
-        || CS2F_PunchRowWrap(70, 64, 64, true) != 70)
-    {
-        fails++;
-        StrCat(detail, sizeof(detail), "identity ");
-    }
-
-    checks++;
-    /* the generated table must actually be a 128-row two-segment table */
-    bool sawCycle = false;
-    for (int i = 1; i <= CS2F_ConfigWeaponCount(); i++)
-    {
-        if (CS2F_ConfigPunchCount(i) == 128 && CS2F_ConfigPunchCycle(i) == 64)
-            sawCycle = true;
-    }
-    if (!sawCycle)
-    {
-        fails++;
-        StrCat(detail, sizeof(detail), "table_shape ");
-    }
-
-    checks++;
-    /* every punch table must declare either the 64-row steady cycle or none.
-       cycle = 0 is a single-segment measured table (no wrap): a weapon whose
-       recoil never settles into a 64-shot limit cycle (e.g. Deagle, docs/82
-       host13 run) keeps its transient rows only and stops past the table. */
-    for (int i = 1; i <= CS2F_ConfigWeaponCount(); i++)
-    {
-        if (CS2F_ConfigPunchCount(i) <= 0)
-            continue;
-        if (CS2F_ConfigPunchCycle(i) != 0 && CS2F_ConfigPunchCycle(i) != 64)
-        {
-            fails++;
-            StrCat(detail, sizeof(detail), "cycle_value ");
-            break;
-        }
-    }
-
-    Format(report, maxlen, "WRAPTEST %s checks=%d fails=%d %s",
-           (fails == 0) ? "PASS" : "FAIL", checks, fails, detail);
-    return fails;
-}
-
-/** TR-35 / TV-71: float index -> row truncation and the exponential recovery law. */
-int CS2F_RecoilDecaySelfTest(char[] report, int maxlen)
-{
-    int checks = 0;
-    int fails = 0;
-    char detail[256];
-    detail[0] = '\0';
-
-    checks++;
-    if (CS2F_RecoilIndexToRow(5.9999) != 5 || CS2F_RecoilIndexToRow(6.0) != 6
-        || CS2F_RecoilIndexToRow(0.5) != 0 || CS2F_RecoilIndexToRow(0.0) != 0)
-    {
-        fails++;
-        StrCat(detail, sizeof(detail), "row_trunc ");
-    }
-
-    checks++;
-    if (FloatAbs(CS2F_RecoilDecay(6.0, 0.0, 4.605) - 6.0) > 1.0e-6)
-    {
-        fails++;
-        StrCat(detail, sizeof(detail), "no_dt ");
-    }
-
-    checks++;
-    /* 6 * exp(-4.605 * 0.2) = 2.3887 */
-    if (FloatAbs(CS2F_RecoilDecay(6.0, 0.2, 4.605) - 2.3887) > 1.0e-3)
-    {
-        fails++;
-        StrCat(detail, sizeof(detail), "exp_step ");
-    }
-
-    checks++;
-    /* 6 * exp(-4.605 * 3.0) = 6.0e-6 -> the 1e-4 clamp makes this exactly 0 */
-    if (CS2F_RecoilDecay(6.0, 3.0, 4.605) != 0.0)
-    {
-        fails++;
-        StrCat(detail, sizeof(detail), "clamp_zero ");
-    }
-
-    checks++;
-    if (!(CS2F_RecoilDecay(6.0, 0.1, 4.605) > CS2F_RecoilDecay(6.0, 0.2, 4.605)))
-    {
-        fails++;
-        StrCat(detail, sizeof(detail), "monotone ");
-    }
-
-    checks++;
-    /* dead time: nothing decays before lastShot + delay */
-    if (CS2F_RecoilDecayWindow(10.0, 10.0, 10.1, 0.1334) != 0.0)
-    {
-        fails++;
-        StrCat(detail, sizeof(detail), "delay_hold ");
-    }
-
-    checks++;
-    /* only the part beyond the dead time counts, and it never double-counts */
-    if (FloatAbs(CS2F_RecoilDecayWindow(10.0, 10.0, 10.2, 0.13) - 0.07) > 1.0e-4
-        || FloatAbs(CS2F_RecoilDecayWindow(10.0, 10.2, 10.3, 0.13) - 0.10) > 1.0e-4)
-    {
-        fails++;
-        StrCat(detail, sizeof(detail), "delay_window ");
-    }
-
-    checks++;
-    /* configuration accessors must expose the measured constants (does NOT assert the
-       on/off state: the control run sets decay 0 deliberately) */
-    if (!(CS2F_RecoilDecayRateValue() > 0.0) || CS2F_RecoilDecayDelayValue() < 0.0)
-    {
-        fails++;
-        StrCat(detail, sizeof(detail), "decay_constants ");
-    }
-
-    Format(report, maxlen, "RECOILDECAYTEST %s checks=%d fails=%d %s",
-           (fails == 0) ? "PASS" : "FAIL", checks, fails, detail);
-    return fails;
-}
-
-/** TR-24 / TV-73: camera-curve pre-emphasis (pure functions only, M58). */
-int CS2F_RecoilCurveSelfTest(char[] report, int maxlen)
-{
-    int checks = 0;
-    int fails = 0;
-    char detail[256];
-    detail[0] = '\0';
-
-    checks++;
-    /* mean of e^(-0.5 t) over 0.1 s = (1 - e^-0.05)/0.05 = 0.975412 */
-    if (FloatAbs(CS2F_RecoilCurveMean(0.1, 0.5) - 0.975412) > 1.0e-4)
-    {
-        fails++;
-        StrCat(detail, sizeof(detail), "mean ");
-    }
-
-    checks++;
-    /* (5.5 + 40)/0.975412 - 40 = 6.6469 */
-    if (FloatAbs(CS2F_RecoilCurveCompensate(5.5, 0.1, 0.5, 20.0, 2.0) - 6.6469) > 1.0e-3)
-    {
-        fails++;
-        StrCat(detail, sizeof(detail), "comp ");
-    }
-
-    checks++;
-    if (CS2F_RecoilCurveCompensate(0.0, 0.1, 0.5, 20.0, 2.0) != 0.0)
-    {
-        fails++;
-        StrCat(detail, sizeof(detail), "zero ");
-    }
-
-    checks++;
-    if (FloatAbs(CS2F_RecoilCurveCompensate(-5.5, 0.1, 0.5, 20.0, 2.0) + 6.6469) > 1.0e-3)
-    {
-        fails++;
-        StrCat(detail, sizeof(detail), "sign ");
-    }
-
-    checks++;
-    if (CS2F_RecoilCurveCompensate(2.0, 0.1, 0.5, 20.0, 2.0) < 2.0)
-    {
-        fails++;
-        StrCat(detail, sizeof(detail), "never_less ");
-    }
-
-    checks++;
-    /* below the floor the write stays raw (no spurious upward kick on the early rows) */
-    if (FloatAbs(CS2F_RecoilCurveCompensate(1.0, 0.1, 0.5, 20.0, 2.0) - 1.0) > 1.0e-6)
-    {
-        fails++;
-        StrCat(detail, sizeof(detail), "floor ");
-    }
-
-    Format(report, maxlen, "RECOILCURVETEST %s checks=%d fails=%d %s",
-           (fails == 0) ? "PASS" : "FAIL", checks, fails, detail);
-    return fails;
-}
-
-void LogRecoil(const char[] fmt, any ...)
-{
-    char msg[512];
-    VFormat(msg, sizeof(msg), fmt, 2);
-    PrintToServer("[CS2Feel] %s", msg);
-    LogToFileEx("cs2feel_m5.log", "%s", msg);
 }

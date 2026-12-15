@@ -97,7 +97,6 @@ stock float CS2M_CvFloat(const char[] name)
 
 ConVar g_cvVersion = null;
 ConVar g_cvCS2MEnable = null;
-ConVar g_cvCS2MDebug = null;
 ConVar g_cvMode = null;
 ConVar g_cvApplyGlobal = null;
 
@@ -162,7 +161,6 @@ public void CS2M_OnPluginStart()
     RegAdminCmd("sm_cs2movement_apply", CS2M_Cmd_Apply, ADMFLAG_ROOT, "Apply CS2 movement global cvars and enable.");
     RegAdminCmd("sm_cs2movement_unapply", CS2M_Cmd_Unapply, ADMFLAG_ROOT, "Restore global cvars and disable.");
     RegAdminCmd("sm_cs2movement_reload", CS2M_Cmd_Reload, ADMFLAG_ROOT, "Reload cfg/sourcemod/cs2movement.cfg.");
-    RegAdminCmd("sm_cs2movement_selftest", CS2M_Cmd_SelfTest, ADMFLAG_ROOT, "Run CS2Movement static self-test.");
 
     HookEvent("player_jump", CS2M_Event_PlayerJump, EventHookMode_Post);
 
@@ -370,8 +368,8 @@ public void OnCrouchSlideClientChanged(ConVar convar, const char[] oldValue, con
 
 public Action CS2M_Cmd_Status(int client, int args)
 {
-    ReplyToCommand(client, "%s version=%s enable=%d debug=%d mode=%d apply_global=%d",
-                   CS2M_PREFIX, CS2M_VERSION, GetConVarInt(g_cvCS2MEnable), GetConVarInt(g_cvCS2MDebug),
+    ReplyToCommand(client, "%s version=%s enable=%d mode=%d apply_global=%d",
+                   CS2M_PREFIX, CS2M_VERSION, GetConVarInt(g_cvCS2MEnable),
                    GetConVarInt(g_cvMode), GetConVarInt(g_cvApplyGlobal));
     ReplyToCommand(client, "%s engine=SetupMove speed cap; Stage 2/3 property writes refuted at runtime (gates default 0)",
                    CS2M_PREFIX);
@@ -458,189 +456,10 @@ public Action CS2M_Cmd_Reload(int client, int args)
     return Plugin_Handled;
 }
 
-public Action CS2M_Cmd_SelfTest(int client, int args)
-{
-    int checks = 0;
-    int fails = 0;
-
-    char cvars[][] =
-    {
-        "cs2movement_version",
-        "cs2movement_enable",
-        "cs2movement_debug",
-        "cs2movement_mode",
-        "cs2movement_apply_global",
-        "cs2movement_accelerate",
-        "cs2movement_friction",
-        "cs2movement_stopspeed",
-        "cs2movement_airaccelerate",
-        "cs2movement_air_max_wishspeed",
-        "cs2movement_gravity",
-        "cs2movement_maxspeed",
-        "cs2movement_maxvelocity",
-        "cs2movement_jump_impulse",
-        "cs2movement_jump_height",
-        "cs2movement_base_speed",
-        "cs2movement_weapon_speed_mode",
-        "cs2movement_walk_multiplier",
-        "cs2movement_duck_multiplier",
-        "cs2movement_bhop_enable",
-        "cs2movement_autobhop",
-        "cs2movement_bhop_speed_cap",
-        "cs2movement_bhop_window",
-        "cs2movement_jump_spam_penalty",
-        "cs2movement_landing_penalty",
-        "cs2movement_landing_speed_factor",
-        "cs2movement_landing_next_factor",
-        "cs2movement_landing_enforce",
-        "cs2movement_jump_enforce",
-        "cs2movement_crouch_enable",
-        "cs2movement_duck_rate",
-        "cs2movement_time_between_ducks",
-        "cs2movement_stand_eye",
-        "cs2movement_duck_eye",
-        "cs2movement_stand_hull",
-        "cs2movement_duck_hull",
-        "cs2movement_air_crouch_shift",
-        "cs2movement_crouch_jump",
-        "cs2movement_crouch_view",
-        "cs2movement_client_sync",
-        "cs2movement_write_props",
-        "cs2movement_speed_enforce",
-        "cs2movement_crouch_enforce",
-        "cs2movement_write_timing",
-        "cs2movement_lowspeed_sustain",
-        "cs2movement_injury_enable",
-        "cs2movement_injury_mode",
-        "cs2movement_injury_health",
-        "cs2movement_injury_speed",
-        "cs2movement_injury_temp_health",
-        "cs2movement_injury_adrenaline",
-        "cs2movement_water_enable",
-        "cs2movement_water_slowdown",
-        "cs2movement_water_air_lock"
-    };
-
-    for (int i = 0; i < sizeof(cvars); i++)
-        CS2M_TestConVar(cvars[i], checks, fails);
-
-    char engineCvars[][] =
-    {
-        "sv_accelerate",
-        "sv_friction",
-        "sv_stopspeed",
-        "sv_airaccelerate",
-        "sv_gravity",
-        "sv_maxspeed",
-        "sv_maxvelocity"
-    };
-
-    for (int i = 0; i < sizeof(engineCvars); i++)
-        CS2M_TestEngineCvar(engineCvars[i], checks, fails);
-
-    checks++;
-    if (FindConVar("sv_air_max_wishspeed") != null)
-        ReplyToCommand(client, "%s SELFTEST INFO sv_air_max_wishspeed exists unexpectedly", CS2M_PREFIX);
-    checks++;
-    if (FindConVar("sv_jump_impulse") != null)
-        ReplyToCommand(client, "%s SELFTEST INFO sv_jump_impulse exists unexpectedly", CS2M_PREFIX);
-    checks++;
-    if (FindConVar("sv_timebetweenducks") != null)
-        ReplyToCommand(client, "%s SELFTEST INFO sv_timebetweenducks exists unexpectedly", CS2M_PREFIX);
-
-    checks++;
-    if (!CS2M_ConfigFileExists())
-        ReplyToCommand(client, "%s SELFTEST WARN cfg/sourcemod/cs2movement.cfg not found yet", CS2M_PREFIX);
-
-    checks++;
-    if (GetConVarFloat(g_cvDuckRate) <= 0.0)
-    {
-        fails++;
-        ReplyToCommand(client, "%s SELFTEST FAIL duck_rate <= 0", CS2M_PREFIX);
-    }
-
-    checks++;
-    if (GetConVarFloat(g_cvTimeBetweenDucks) < 0.0)
-    {
-        fails++;
-        ReplyToCommand(client, "%s SELFTEST FAIL time_between_ducks < 0", CS2M_PREFIX);
-    }
-
-    /* 0.5.0: the limp layer must always resolve a usable threshold, otherwise
-     * it silently disables the vanilla low-health slowdown. */
-    checks++;
-    float injuryThreshold = CS2M_InjuryThreshold();
-    if (injuryThreshold <= 0.0)
-    {
-        fails++;
-        ReplyToCommand(client, "%s SELFTEST FAIL injury threshold <= 0 (engine survivor_limp_health missing and no override)", CS2M_PREFIX);
-    }
-    else
-    {
-        ReplyToCommand(client, "%s SELFTEST INFO injury mode=%d threshold=%.1f limp_speed=%.1f base_speed=%.1f",
-                       CS2M_PREFIX, GetConVarInt(g_cvInjuryMode), injuryThreshold,
-                       CS2M_InjuryLimpSpeed(), CS2M_InjuryBaseSpeed());
-    }
-
-    int probe = 0;
-    for (int i = 1; i <= MaxClients; i++)
-    {
-        if (IsClientInGame(i) && !IsFakeClient(i))
-        {
-            probe = i;
-            break;
-        }
-    }
-
-    if (probe > 0)
-    {
-        ReplyToCommand(client, "%s SELFTEST PROPS client=%d duckTime=%d ducking=%d ducked=%d inDuckJump=%d viewOffset=%d maxspeed=%d",
-                       CS2M_PREFIX, probe,
-                       HasEntProp(probe, Prop_Data, "m_nDuckTimeMsecs") || HasEntProp(probe, Prop_Send, "m_nDuckTimeMsecs") ? 1 : 0,
-                       HasEntProp(probe, Prop_Data, "m_bDucking") || HasEntProp(probe, Prop_Send, "m_bDucking") ? 1 : 0,
-                       HasEntProp(probe, Prop_Data, "m_bDucked") || HasEntProp(probe, Prop_Send, "m_bDucked") ? 1 : 0,
-                       HasEntProp(probe, Prop_Data, "m_bInDuckJump") || HasEntProp(probe, Prop_Send, "m_bInDuckJump") ? 1 : 0,
-                       HasEntProp(probe, Prop_Data, "m_vecViewOffset") || HasEntProp(probe, Prop_Send, "m_vecViewOffset") ? 1 : 0,
-                       HasEntProp(probe, Prop_Data, "m_flMaxspeed") || HasEntProp(probe, Prop_Send, "m_flMaxspeed") ? 1 : 0);
-    }
-    else
-    {
-        ReplyToCommand(client, "%s SELFTEST PROPS skipped (no non-fake client)", CS2M_PREFIX);
-    }
-
-    if (fails == 0)
-        ReplyToCommand(client, "%s SELFTEST PASS checks=%d", CS2M_PREFIX, checks);
-    else
-        ReplyToCommand(client, "%s SELFTEST FAIL checks=%d fails=%d", CS2M_PREFIX, checks, fails);
-
-    return Plugin_Handled;
-}
-
-stock void CS2M_TestConVar(const char[] name, int &checks, int &fails)
-{
-    checks++;
-    if (FindConVar(name) == null)
-    {
-        fails++;
-        ReplyToCommand(0, "%s SELFTEST FAIL missing cvar %s", CS2M_PREFIX, name);
-    }
-}
-
-stock void CS2M_TestEngineCvar(const char[] name, int &checks, int &fails)
-{
-    checks++;
-    if (FindConVar(name) == null)
-    {
-        fails++;
-        ReplyToCommand(0, "%s SELFTEST FAIL missing engine cvar %s", CS2M_PREFIX, name);
-    }
-}
-
 void CS2M_CreateConVars()
 {
     g_cvVersion = CreateConVar("cs2movement_version", CS2M_VERSION, "CS2Movement plugin version.", FCVAR_NOTIFY | FCVAR_DONTRECORD);
     g_cvCS2MEnable = CreateConVar("cs2movement_enable", "1", "Master switch. 0 = no behavior; 1 = global cvars + engine per-player speed.", FCVAR_NOTIFY);
-    g_cvCS2MDebug = CreateConVar("cs2movement_debug", "0", "Verbose per-command logging (0/1).", FCVAR_NOTIFY);
     g_cvMode = CreateConVar("cs2movement_mode", "1", "0=off, 1=server-only, 2=server+client sync, 3=server+props (experimental).", FCVAR_NOTIFY);
     g_cvApplyGlobal = CreateConVar("cs2movement_apply_global", "1", "Apply/restore L4D2 global movement cvars (0/1).", FCVAR_NOTIFY);
 

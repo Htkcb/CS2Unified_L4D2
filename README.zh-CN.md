@@ -1,150 +1,143 @@
 <p align="center"><img src=".github/assets/banner.png" alt="CS2Unified_L4D2" width="100%"></p>
 
-# CS2Unified_L4D2
+# CS2Unified_L4D2 · 玩家版
 
 **简体中文** | [English](README.md)
 
-面向 Left 4 Dead 2（Windows）的 SourceMod 插件集：把 **CS2 风格的枪械手感**（后坐力、弹道、散布）与 **CS2 / CS 1.6 风格的移动物理**带进 L4D2，并提供统一的双语管理员菜单、持久化配置和诊断。
+面向 Left 4 Dead 2（Windows）的 SourceMod 插件集合：把 **CS2 风格的枪械手感**（后坐力、弹道、散布）与 **CS2 风格的移动物理**带进 L4D2，并提供统一的双语管理员菜单、持久化配置和状态诊断。
 
-当前版本：**1.0.82**。仓库是公开快照，不包含开发期内网记录、测试证据、交接文档或历史私有提交。
+当前为 **游玩版 1.0.86**（`PLAYER-RELEASE-TRIM`），相对开发主线 `main` 裁剪了开发期诊断命令、调试开关、逐帧日志与测量钩子。公开仓库包含可独立构建的源码、工具与发行包；内部开发记录、测试证据与交接文件不在这里。
 
-> 下载与发布：[GitHub Releases](https://github.com/Htkcb/CS2Unified_L4D2/releases)　·　文档入口：[docs](docs/README.md)　·　变更：[CHANGELOG.md](CHANGELOG.md)
+> [GitHub Releases](https://github.com/Htkcb/CS2Unified_L4D2/releases) · [文档索引](docs/README.md) · [变更记录](CHANGELOG.md) · [PLAYER-RELEASE 裁剪记录](docs/release/PLAYER_RELEASE.md)
 
 ---
 
-## 1. 包含什么
+## 1. 玩家版包含什么
 
 三个 **SourceMod 插件必须同批安装、同版本使用**：
 
 | 插件 | 版本 | 作用 |
 |---|---|---|
 | `cs2feel.smx` | 0.5.7-m11 | 手感引擎：后坐力、扩散、逐发弹道曲线与只读采样接口 |
-| `cs2movement.smx` | 0.5.9 | 移动引擎：逐玩家速度、蹲/滑行、受伤/水面减速、CS 1.6 移动模型与 KZ 辅助 |
-| `cs2unified.smx` | 1.0.82 | 管理面：8 个菜单上下文、59 个受管参数、配置持久化/回滚、层状态诊断、服务端曳光 |
+| `cs2movement.smx` | 0.5.9 | 移动引擎：逐玩家速度、蹲/滑行、受伤/水面减速，以及小跳/连跳辅助所需的底层实现 |
+| `cs2unified.smx` | 1.0.86 | 管理面：7 个菜单上下文、45 个受管参数、配置持久化/回滚、层状态诊断、服务端曳光 |
 
-其余内容：
+其他目录：
 
-- `configs/`：手感、移动、武器速度表、受管参数模板与菜单布局；
-- `gamedata/`：Windows 版 L4D2 的函数签名与偏移；
-- `addon/cs2feel_r2_plugin.vpk`：数据层武器脚本（需要与插件配套部署）；
-- `client/` 与 `client_src/`：**可选**客户端组件（原生模块 + 外部启动器及源码），用于让分离档下的客户端预测弹孔跟随服务器弹道；
-- `tools/`：构建、静态验收、敏感信息扫描、打包、部署、卸载与权限表生成；
-- `tests/`：公开的运行时烟测/测量子集（水速、武器表、环境适配、CS 1.6 测量）。
+- `configs/`：手感数据、移动配置、武器速度表、受管参数模板与菜单布局；
+- `gamedata/`：Windows 版 L4D2 函数签名与偏移；
+- `addon/cs2feel_r2_plugin.vpk`：数据层武器脚本，需与插件配套部署；
+- `client/` 与 `client_src/`：**可选**客户端原生模块、外部启动器及源码，用于让分离档下的客户端预测弹孔跟随服务器弹道；
+- `tools/`：发布构建、静态验收、敏感扫描、玩家包打包、源码树部署与卸载；
+- `tests/`：公开的运行时测试子集；
+- `docs/`：面向玩家版使用与贡献的文档，以及 [PLAYER-RELEASE.md](docs/release/PLAYER_RELEASE.md)。
 
-管理面**不再内置引擎**，也**不再提供一键预设**：逐项调参、即时写盘；旧配置里的预设段只做兼容读取。根页第一行的“移动源”在 `cs2`、`cs1.6`、原版之间切换。
+### 相对开发主线 `main` 的裁剪
+
+- 删除开发期诊断命令：`sm_cs2u_diag`、`sm_cs2u_menudump`、`sm_cs2u_menuruler`、`sm_cs2u_menusel`、CS 1.6 测量/注入命令与自测命令；
+- 删除调试/测量 cvar、逐帧 trace 日志、菜单诊断行与开发开关；
+- 删除独立 CS 1.6 模型菜单页及其武器表页，菜单由 8 个上下文减为 **7**，受管参数由 59 减为 **45**；
+- 移动源只保留 `原版 / cs2`；旧配置中的 `cs1.6` 值迁移为 `cs2`；
+- 小跳与连跳辅助仍保留，并在 `cs2` 移动源下生效；其底层仍使用 `cs16movement_*` 相关 cvar；
+- 详细清单与保留理由见 [docs/release/PLAYER_RELEASE.md](docs/release/PLAYER_RELEASE.md)。
+
+**不提供**：一键预设、Linux 支持、VAC/第三方平台兼容保证。**保留**：可选客户端原生模块与注入器二进制（见 [客户端组件](docs/04_客户端组件.md)）。
 
 ## 2. 运行要求
 
-- Left 4 Dead 2 **Windows** 专用服或本地 listen 服（Linux 不支持）；
+- Left 4 Dead 2 **Windows** 专用服或本地 listen 服；
 - SourceMod **1.12**、MetaMod:Source 1.12；
-- **DHooks** 扩展（`cs2movement.smx` 的硬依赖；缺失会拒绝加载并给出原因）；
-- 从源码构建时另需 SourceMod 1.12 自带的 `spcomp.exe` 和 `include/`；
-- 构建客户端组件时另需 Zig 0.14.1（C 编译器，目标 `x86-windows-gnu`）。
+- **DHooks** 扩展（`cs2movement.smx` 的硬依赖）；
+- 从源码构建时另需 SourceMod 1.12 自带的 `spcomp.exe` 与 `include/`；
+- 构建客户端组件时另需 Zig 0.14.1（目标 `x86-windows-gnu`）。
 
-服务端修改涉及原生函数 detour 与游戏内存结构，**游戏更新后签名可能失效**。请只在你有权管理的 `-insecure` / 自建服务器上使用；先在测试服验证，保留备份。公开仓库没有提供对 VAC 服务器兼容性的保证。
+服务端插件使用原生 detour 与游戏内存结构，游戏更新可能使 gamedata 签名失效。请先在测试服验证并保留备份；只在你有权管理的 `-insecure` / 自建服务器上使用。本公开仓库不保证在 VAC 服务器可用。
 
 ## 3. 从源码构建
 
-### 3.1 服务端插件（三个 `.smx`）
-
 ```powershell
-# 任选其一提供 spcomp.exe：-CompilerPath、$env:CS2U_SPCOMP、同级 Left 4 Dead 2 布局或 PATH
-powershell -ExecutionPolicy Bypass -File .\tools\build.ps1 `
-  -CompilerPath "<SPCOMP>" -StrictWarnings
-```
+# 发布构建：-E 警告即错 + 开发仪器残留扫描 + release-manifest.json
+powershell -ExecutionPolicy Bypass -File .\tools\build_release.ps1 `
+  -CompilerPath "<SPCOMP>"
 
-产物：`build/cs2unified.smx`、`build/cs2movement.smx`、`build/cs2feel.smx`。
-
-`src/` 是公开的完整源码快照，构建**不需要**任何同级私有仓库。`tools/build.ps1` 不再执行上游同步；维护者更新上游源码时应先重新生成并审阅 `src/`，再提交公开变更。
-
-### 3.2 静态验收与脱敏扫描
-
-```powershell
+# 静态验收（348 项；会先编译三个插件）
 powershell -ExecutionPolicy Bypass -File .\tools\verify.ps1 -CompilerPath "<SPCOMP>"
-# 期望结尾：VERIFY PASS (349 checks)
 
-powershell -ExecutionPolicy Bypass -File .\tools\scan_sensitive.ps1
-# 期望：SENSITIVE-SCAN PASS
-
+# 敏感信息扫描 + 静态验收 + 发布构建
 powershell -ExecutionPolicy Bypass -File .\tools\ci.ps1 -CompilerPath "<SPCOMP>"
-# 扫描 + 编译 + 349 项静态契约，一条命令给退出码
 ```
 
-`verify.ps1` 会重新编译三个目标；有编译错误或告警（`-StrictWarnings`）即失败。客户端仓库不含上游私有检查，因此原“上游同步一致性”门改为**公开源码快照完整性**检查；其余拆分契约、接口、菜单、配置与工具检查保留。
+产物：`build/cs2unified.smx`、`build/cs2movement.smx`、`build/cs2feel.smx`。`src/` 是公开的完整源码快照，构建不需要任何同级仓库。
 
-### 3.3 客户端组件（可选）
+可选客户端组件：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\client_src\cs2u_client\build.ps1 `
   -Zig "<ZIG_EXE>" -OutDir .\client\bin
 ```
 
-该步骤会覆盖 `client/bin` 下的 `cs2u_client.dll` 与 `cs2u_launch.exe`。它们是公开仓库跟踪的分发文件；也可以不构建，直接使用仓库内对应源码版本编出的文件。使用方法与风险见 [客户端组件](docs/04_客户端组件.md)。
+该命令重建 `client/bin/cs2u_client.dll` 与 `client/bin/cs2u_launch.exe`，并覆盖仓库内对应分发文件。
 
-## 4. 安装与部署
+## 4. 安装与卸载
 
-### 4.1 脚本部署（推荐，停服后执行）
+发行包（Release asset）只包含**运行时文件**：`left4dead2/` 部署树、可选的 `client/`、`INSTALL.md`、`LICENSE`、`NOTICE` 与 README。
+
+### 手动安装（发行包用户）
+
+1. 停止服务器并备份 `left4dead2/addons`、`left4dead2/cfg`；
+2. 解压发行包，把 `left4dead2/` 下的内容按原路径复制进服务器；
+3. 停用旧的单包 `cs2feel_core.smx`，不要与本包 `cs2feel.smx` 同装；
+4. 启动服务器，确认三插件均加载且无 `[FAILED]`，运行 `sm_cs2u_status` 查看层状态。
+
+完整手动文件列表与验收日志见 [安装说明模板](tools/INSTALL_TEMPLATE.md)（发行包内为 `INSTALL.md`）和 [部署与回滚](docs/02_部署与回滚.md)。
+
+### 从源码仓库部署
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\tools\deploy.ps1 -GameDir "<DS_DIR>" -DryRun
 powershell -ExecutionPolicy Bypass -File .\tools\deploy.ps1 -GameDir "<DS_DIR>"
 ```
 
-`<DS_DIR>` 是包含 `srcds.exe` 与 `left4dead2\` 的目录。脚本会逐文件备份到 `_backup/<时间戳>/` 并写 `install-manifest.csv`；可通过 `-GameDir` 或环境变量 `CS2U_DS_DIR` 指定，仓库不包含任何真实服务器路径。
+`<DS_DIR>` 是包含 `srcds.exe` 的目录，也可以使用环境变量 `CS2U_DS_DIR`。脚本会逐文件备份到 `_backup/<时间戳>/`。卸载可预览或按最近清单恢复：
 
-### 4.2 手动安装
-
-把以下内容放到服务器对应位置（全部来自本仓库）：
-
-```text
-left4dead2/addons/sourcemod/plugins/          cs2feel.smx, cs2movement.smx, cs2unified.smx
-left4dead2/addons/sourcemod/gamedata/         l4d2_cs2feel.txt, cs2movement.txt, cs16movement.txt
-left4dead2/addons/sourcemod/configs/cs2feel/  全部文件
-left4dead2/addons/sourcemod/configs/          cs2movement_weapons.cfg, cs16movement_weapons.cfg
-left4dead2/addons/sourcemod/configs/cs2unified/  cs2unified.cfg, menu.cfg, cs16_pure.cfg
-left4dead2/cfg/sourcemod/cs2movement.cfg
-left4dead2/addons/cs2feel_r2_plugin.vpk
+```powershell
+powershell -ExecutionPolicy Bypass -File .\tools\uninstall.ps1 -GameDir "<DS_DIR>"
+powershell -ExecutionPolicy Bypass -File .\tools\uninstall.ps1 -GameDir "<DS_DIR>" -Apply
 ```
 
-先停掉旧的 `cs2feel_core.smx`（上游单包版），不要与本包的 `cs2feel.smx` 同装。旧版 `cs2unified.smx` 若仍含内嵌引擎源码，请用本版三件同时替换。启动后 `sm plugins list` 中应有三个插件且无 `[FAILED]`；`sm_cs2u_status` 的层表会显示 `dhooks / feel / movement / cs16 / management` 哪些为 live。
+### 卸载玩家包（手动安装）
+
+停服后删除 `cs2feel.smx`、`cs2movement.smx`、`cs2unified.smx`、三份对应 gamedata、本包配置目录与 `cs2movement.cfg`，再按备份恢复旧文件；若不再使用，可删除 `addon/cs2feel_r2_plugin.vpk`。可选客户端目录位于游戏目录之外，直接删除整个 `client` 文件夹即可。
 
 ## 5. 使用
 
 - 聊天栏输入 `!cs2u` 打开管理菜单（需要 `ADMFLAG_GENERIC`；ROOT 自动包含）。
-- 根页第一行选择移动源；各页面内点选参数行循环取值并立即持久化。
-- 常用命令：
-  - `sm_cs2u_status`：层表与当前状态；
-  - `sm_cs2u_save`：保存当前受管参数；
-  - `sm_cs2u_reload`：重读参数与 `menu.cfg`；
-  - `sm_cs2u_rollback`：回到本次启动后的第一次修改前快照；
-  - `sm_cs2u_set <cvar> <value>`：单项校验写入并持久化；
-  - `sm_cs2u_menudump`（ROOT）：打印菜单布局。
-- 详细说明：[架构与功能](docs/00_架构与功能.md)、[配置与参数](docs/01_配置与参数.md)、[部署与回滚](docs/02_部署与回滚.md)、[已知限制](docs/05_已知限制.md)。
+- 根页的“移动源”在 `原版 / cs2` 间切换并立即持久化。
+- 常用命令：`sm_cs2u_status`、`sm_cs2u_save`、`sm_cs2u_reload`、`sm_cs2u_rollback`、`sm_cs2u_set <cvar> <value>`、`sm_cs2u_weapons`。
+- 开发期命令（如 `sm_cs2u_menudump`、`sm_cs2u_diag`、`sm_cs16_stats`）在玩家版中已移除；旧预设命令只返回已移除提示。
+- 详细配置与菜单见 [配置与参数](docs/01_配置与参数.md)。
 
-## 6. 运行时验证
+## 6. 验证与运行
 
-运行时测试需要一台具备 SourceMod 1.12 + DHooks 的 L4D2 Windows 专用服，并用环境变量提供本地环境；仓库不保存真实地址、路径或密码：
+运行时测试需要一台具备 SourceMod 1.12 + DHooks 的 L4D2 Windows 专用服，环境通过变量提供，仓库不保存真实地址、路径或密码：
 
 ```powershell
-$env:CS2U_DS_DIR      = "<DS_DIR>"
-$env:CS2U_DS_HOST     = "<DS_HOST>"
-$env:CS2U_DS_PORT     = "27016"
+$env:CS2U_DS_DIR        = "<DS_DIR>"
+$env:CS2U_DS_HOST       = "<DS_HOST>"
+$env:CS2U_DS_PORT       = "27016"
 $env:CS2U_RCON_PASSWORD = "<RCON_PASSWORD>"
-
-# 示例：先构建并部署，再执行公开套件（会自行起停测试服）
-powershell -ExecutionPolicy Bypass -File .\tests\water_runtime.ps1
 ```
 
-可用套件与参数见 [验证与运行](docs/03_验证与运行.md)。公开 CI **只执行静态门**，因为托管环境没有游戏服务端。
+测试入口与限制见 [验证与运行](docs/03_验证与运行.md)。公开 CI 只执行静态扫描、验收与发布构建；真实专用服冒烟需按该文档在本地环境单独执行。
 
-## 7. 公开仓库的卫生约定
+## 7. 公开仓库卫生与许可
 
 - 不提交真实令牌、密钥、账号、邮箱、SteamID、主机地址、内网域名、个人绝对路径、数据库连接串或 RCON 密码；
-- 环境相关值使用 `<DS_DIR>`、`<DS_HOST>`、`<SPCOMP>`、`<GAME_DIR>`、`<CLIENT_DIR>`、`<ZIG_EXE>` 等占位符或环境变量；
-- 不提交 `build/`、`dist/`、`_backup/`、测试结果、日志、`.env` 或本地凭据文件；
-- 提交前运行 `tools/scan_sensitive.ps1` 与 `tools/verify.ps1`。
+- 使用 `<DS_DIR>`、`<DS_HOST>`、`<SPCOMP>`、`<GAME_DIR>`、`<ZIG_EXE>`、`<CLIENT_DIR>` 等占位符或环境变量；
+- 不提交 `build/`、`dist/`、`_backup/`、测试结果、`.env`、本地凭据或编辑器目录；
+- 提交前运行 `tools/scan_sensitive.ps1` 与 `tools/ci.ps1`。
 
-参与方式见 [CONTRIBUTING.md](CONTRIBUTING.md)，安全问题见 [SECURITY.md](SECURITY.md)。第三方组件与许可状态见 [NOTICE](NOTICE)：本项目整体按 **GNU GPL-3.0** 发布（[LICENSE](LICENSE)）。cs2feel 为项目作者本人作品，作者已确认其随本项目按 GPL-3.0 发布。
+参与方式见 [CONTRIBUTING.md](CONTRIBUTING.md)，安全问题见 [SECURITY.md](SECURITY.md)。第三方来源与许可信息见 [NOTICE](NOTICE)：本项目整体按 **GNU GPL-3.0** 发布（[LICENSE](LICENSE)）；**cs2feel 为项目作者本人作品，作者确认随本项目按 GPL-3.0 发布**。数据层 VPK 含基于 Valve 武器脚本的修改版，再分发时请自行核对适用条款。
 
 ---
 

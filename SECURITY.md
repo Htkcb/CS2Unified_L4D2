@@ -1,8 +1,8 @@
-# 安全策略
+﻿# 安全策略
 
 ## 支持范围
 
-当前公开版本为 **1.0.82**，目标平台是 Windows 上的 Left 4 Dead 2 专用服/本地 listen 服，运行依赖 SourceMod 1.12、MetaMod:Source 1.12 与 DHooks。其他版本、Linux、修改过的客户端或游戏二进制不在本仓库的验证范围内。
+当前公开玩家版为 **1.0.86**（`PLAYER-RELEASE-TRIM`），目标平台是 Windows 上的 Left 4 Dead 2 专用服/本地 listen 服，运行依赖 SourceMod 1.12、MetaMod:Source 1.12 与 DHooks。其他版本、Linux、修改过的客户端或游戏二进制不在本仓库的验证范围内。
 
 ## 私下报告
 
@@ -23,5 +23,6 @@
 
 - 插件使用 SourceMod/DHooks 原生 detour 与 Windows gamedata 签名；游戏更新后签名失效可能造成加载失败或崩溃。这不是漏洞报告，可按普通 issue 处理，但请先移除服务器地址、玩家信息与日志路径。
 - 可选客户端模块会向游戏进程加载原生代码；其构建来源与限制见 [docs/04_客户端组件.md](docs/04_客户端组件.md)。它不提供任何反作弊绕过或平台兼容性承诺。
-- 本仓库的敏感信息扫描器（`tools/scan_sensitive.ps1`）是正则可复现检查，不能替代对提交内容的人工审查。
+- 本仓库的敏感信息扫描器（`tools/scan_sensitive.ps1`）是正则可复现检查（支持 `-ZipPath` 扫描发布包内部文本），不能替代对提交内容的人工审查。
+- 既有公开 Git 历史中曾出现固定测试 RCON 密码（已在当前树替换）与本地测试路径，详见 `docs/06_公开镜像与安全.md`；请及时更换对应测试服密码，本次未改写历史。
 - 第三方依赖（SourceMod、MetaMod、DHooks、游戏服务端）的安全问题应向对应上游报告；本仓库不随附这些二进制。发布前请参考 [docs/06_公开镜像与安全.md](docs/06_公开镜像与安全.md) 的依赖核对建议。

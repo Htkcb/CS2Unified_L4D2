@@ -83,7 +83,7 @@ enum
     CS2U_WHY_CVAR_OFF,      /* the layer's own master switch is 0 */
     CS2U_WHY_DEP_MISSING,   /* a hard dependency is absent (extension / build flag) */
     CS2U_WHY_HOOK_UNARMED,  /* hooks or signature detours did not install */
-    CS2U_WHY_SIGNATURE,     /* gamedata resolved to an error (see sm_cs2u_diag) */
+    CS2U_WHY_SIGNATURE,     /* gamedata resolved to an error (see sm_cs2u_status) */
     CS2U_WHY_FAILSAFE,      /* at least one client is in the terminal state */
     CS2U_WHY_CONFIG,        /* a config it depends on did not load */
     CS2U_WHY_INERT,         /* enabled and hooked, but no channel is active */
@@ -267,9 +267,9 @@ void CS2U_LayerProbeFeel()
     }
     if (!CS2FE_SignaturesValid())
     {
-        /* The error text can be longer than one table cell; sm_cs2u_diag prints it
+        /* The error text can be longer than one table cell; sm_cs2u_status prints it
          * in full, and the token says which kind of failure to go look for. */
-        Format(detail, sizeof(detail), "sig=0 offset=%d (error: sm_cs2u_diag)", CS2FE_SigOffset());
+        Format(detail, sizeof(detail), "sig=0 offset=%d (error: see sm_cs2u_status)", CS2FE_SigOffset());
         CS2U_LayerSet(CS2U_LAYER_FEEL, CS2L_DEAD, CS2U_WHY_SIGNATURE, detail);
         return;
     }
@@ -471,7 +471,7 @@ void CS2U_LayersLine(int layer, char[] buf, int maxlen)
 /* Cached, no refresh: the menu asks this while it is building rows, and a refresh
  * per row would mean a ConVar sweep plus a MaxClients scan per line.  The caller
  * that opens a page refreshes once, then reads as many times as it likes -- see
- * CS2U_MenuCs16.  Degraded counts as live on purpose: the layer is working, it is
+ * CS2U_MenuMove / CS2U_MenuLocal.  Degraded counts as live on purpose: the layer is working, it is
  * the *knobs* that still apply. */
 bool CS2U_LayerIsLive(int layer)
 {

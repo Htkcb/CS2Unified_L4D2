@@ -7,9 +7,34 @@
 上游版本见 `src\cs2unified.sp` 的 `CS2U_VERSION` 与启动日志
 `[CS2Unified] LOAD version=<cs2u> feel=<cs2feel> movement=<cs2movement>`。
 
+## [1.0.86] - 2026-12-15
+
+**玩家版（Player Edition / `PLAYER-RELEASE-TRIM`）**。公开仓库与 GitHub Releases 以本版作为玩家游玩版本；此前 1.0.82 为开发主线公开快照。
+
+### Changed（相对开发主线 main 1.0.82 的裁剪）
+
+- **三个插件**同批安装：`cs2feel` 0.5.7-m11、`cs2movement` 0.5.9、`cs2unified` 1.0.86。
+- 菜单上下文 **8 → 7**：移除独立 CS 1.6 模型页及其武器表页；小跳两项迁入“移动 · cs2 模型”页；移动源只保留 **原版 / cs2**，旧配置值 `2` 迁移为 `1`。
+- 受管参数 **59 → 45**：玩家版不再暴露已移除 CS 1.6 页的模型旋钮；底层 `cs16movement_*` cvar 仍服务于小跳/连跳辅助。
+- 移除开发期诊断/测量命令（`sm_cs2u_diag`、`sm_cs2u_menudump`、`sm_cs2u_menuruler`、`sm_cs2u_menusel`、`sm_cs16_stats`、注入/自测命令等）、调试 cvar 与逐帧 trace 日志；发布构建会扫描并拒绝这些仪器回流。
+- 玩家发行包只含运行时文件与可选客户端组件，不含 docs/tests/tools/src；`tools/package_player.ps1` 记录 `built_from_commit`、`built_dirty`、文件数、字节数与 SHA-256。
+
+### Fixed / Player-line updates
+
+- 同步开发线 1.0.82 的手感/移动修复（tick-aware punch 衰减、AWP/SSG08 view-only 通道、更多武器 punch 表、只读采样接口）。
+- **1.0.84**：cs2 移动源下跳跃冲量默认 301.993（57u），listen host 变更立即生效；支持 cs2 下蹲键自动小跳 0/1/2 档。
+- **1.0.85**：cs2 自动连跳改为落地 command 直接起跳，避免落地地面摩擦造成掉速与视角下沉。
+- **1.0.86**：自动连跳辅助使用客户端原始按键判定，避免误清自动小跳注入的 `IN_JUMP`，使自动连跳与自动小跳可同时开启。
+- 已知限制：1.0.86 双辅助同时开启的真人客户端实测在公开环境未验证（UNVERIFIED）；其余验证边界见 `docs/05_已知限制.md`。
+
+### Public docs / tooling
+
+- 公开验证流程：`tools/ci.ps1`（敏感扫描 + `verify.ps1` 348 项 + `build_release.ps1`）、`tools/package_player.ps1`、`docs/release/PLAYER_RELEASE.md`。
+- cs2feel 为项目作者本人作品，作者确认随项目按 GPL-3.0 发布（见 `NOTICE`）。
+
 ## [1.0.82] - 2026-12-15
 
-首次将公开镜像从 1.0.17 同步到开发线的 1.0.82 快照。1.0.18–1.0.81 的逐条内部记录不进入公开历史；以下是面向使用者的合并说明。
+**开发主线公开快照，已由 1.0.86 玩家版取代为公开分发版本。** 首次将公开镜像从 1.0.17 同步到开发线的 1.0.82 快照。1.0.18–1.0.81 的逐条内部记录不进入公开历史；以下是面向使用者的合并说明。
 
 ### Changed
 

@@ -122,16 +122,6 @@ bool CS2UE_CheckParamsReady()
     return CS2M_CheckParamsReady();
 }
 
-int CS2UE_Cmd_SelfTest(int client, int args)
-{
-    if (!g_bEngineLink)
-    {
-        CS2UEngineLinkReply(client, "movement package not loaded (cs2movement.smx); self-test unavailable");
-        return Plugin_Handled;
-    }
-    return CS2M_Cmd_SelfTest(client, args);
-}
-
 bool CS2UE_MoveApplyGlobal()
 {
     if (!g_bEngineLink) return false;
@@ -238,43 +228,12 @@ Action CS2UE_OnRunCmd(int client, int &buttons, float vel[3], float angles[3])
     return CS16_OnRunCmd(client, buttons, vel, angles);
 }
 
-/* Model surface. BASELINE is "not chosen": with the package absent no client
- * has a model, which is exactly what BASELINE means (ADR-2), so the fallback
- * is the enum's own vocabulary rather than a new sentinel. */
-int CS2UE_ModelOf(int client)
-{
-    if (!g_bEngineLink) return CS16_MODEL_BASELINE;
-    return CS16_ModelOf(client);
-}
-
 /* docs\56 phase 3b: reload the cs1.6 weapon table after the menu rewrites it.
  * Fallback false = "no package, nothing to reload", same vocabulary as the rest. */
 bool CS2UE_ReloadCs16Weapons()
 {
     if (!g_bEngineLink) return false;
     return CS16_ReloadWeaponTable();
-}
-
-bool CS2UE_ModelAvailable()
-{
-    if (!g_bEngineLink) return false;
-    return CS16_ModelAvailable();
-}
-
-bool CS2UE_ModelSwitch(int client, int want, bool persist)
-{
-    if (!g_bEngineLink) return false;
-    return CS16_ModelSwitch(client, want, persist);
-}
-
-void CS2UE_ModelName(int model, char[] buf, int maxlen)
-{
-    if (!g_bEngineLink)
-    {
-        strcopy(buf, maxlen, "unavailable");
-        return;
-    }
-    CS16_ModelName(model, buf, maxlen);
 }
 
 /* -1 is the native's own out-of-range answer, so "package absent" reads the

@@ -106,12 +106,6 @@ int CS2FE_MappedCount()
     return CS2F_GetMappedCount();
 }
 
-int CS2FE_NativeCount()
-{
-    if (!g_bFeelLink) return 0;
-    return CS2F_GetNativeCount();
-}
-
 int CS2FE_SigOffset()
 {
     if (!g_bFeelLink) return -1;

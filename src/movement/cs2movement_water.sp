@@ -133,7 +133,7 @@ stock bool CS2M_WaterEnabled()
 
 /**
  * Depth -> speed multiplier.  Pure function of the cvar and the level, so the
- * status command, the selftest and the hot path all agree by construction.
+ * status command and the hot path all agree by construction.
  */
 stock float CS2M_WaterFactorForLevel(int level)
 {
@@ -254,12 +254,7 @@ stock float CS2M_WaterApply(int client, float speed)
     g_fWaterLastApplied = adjusted;
     g_fWaterLastFactor = factor;
 
-    bool was = g_bWaterInWater[client];
     g_bWaterInWater[client] = true;
-
-    if (!was && GetConVarBool(FindConVar("cs2movement_debug")))
-        PrintToServer("[CS2Movement] WATER client=%d level=%d factor=%.3f target=%.1f -> %.1f",
-                      client, level, factor, speed, adjusted);
 
     return adjusted;
 }

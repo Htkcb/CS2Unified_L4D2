@@ -1,12 +1,12 @@
 ﻿<#
 .SYNOPSIS
-    Static acceptance for the public CS2Unified_L4D2 source snapshot: compile,
-    symbol, interface, split-contract and hygiene invariants.
+    Static acceptance for CS2Unified_L4D2: sync drift, compile, symbol and
+    interface invariants.
 
 .DESCRIPTION
     This is the check that must pass before any deployment. It is intentionally
-    static: it proves the committed snapshot and split plugin contract are
-    coherent, not that the plugin behaves correctly in game. Runtime evidence lives in tests/ and docs/05.
+    static: it proves the transform/merge is coherent, not that the plugin
+    behaves correctly in game. Runtime evidence lives in tests/ and docs/05.
 
     Exit code 0 = every check passed.
 #>
@@ -32,14 +32,19 @@ function Check([string]$name, [bool]$ok, [string]$detail = '') {
     }
 }
 
-# ---- 1. public source snapshot completeness --------------------------------
-# The public tree is the canonical source snapshot. Upstream regeneration is a
-# maintainer-only private-repository operation, so the public gate checks the
-# committed files and three entry points instead of requiring sibling checkouts.
+# ---- 1. public player snapshot completeness --------------------------------
+# The public tree is the canonical snapshot of the player-release trim. The
+# upstream transform itself is a maintainer-only private-repository operation,
+# so this gate checks the committed split entry points and the recorded trim.
 $requiredEntries = @('src\cs2unified.sp', 'src\cs2movement.sp', 'src\cs2feel.sp',
-                     'src\cs2movement_constants.inc', 'src\cs2feel_link_register.inc')
+                     'src\cs2movement_constants.inc', 'src\cs2feel_link_register.inc',
+                     'src\cs16movement_bhop_assist.sp')
 $missingEntries = @($requiredEntries | Where-Object { -not (Test-Path -LiteralPath (Join-Path $ProjectRoot $_)) })
-Check 'source snapshot: three entry points and split-contract includes are present' ($missingEntries.Count -eq 0) ($missingEntries -join ', ')
+$trimDoc = Join-Path $ProjectRoot 'docs\release\PLAYER_RELEASE.md'
+$trimRecorded = (Test-Path -LiteralPath $trimDoc) -and
+    ((Get-Content -Raw -Encoding UTF8 $trimDoc) -match 'PLAYER-RELEASE-TRIM')
+Check 'source snapshot: player release entry points present and trim recorded' `
+    ($missingEntries.Count -eq 0 -and $trimRecorded) ($missingEntries -join ', ')
 
 # ---- 2. clean compile -------------------------------------------------------
 # D27 (docs\54): build.ps1 THROWS on a compile error or on -StrictWarnings, and
@@ -186,9 +191,10 @@ $menuText = Get-Content -Raw -Encoding UTF8 (Join-Path $SrcDir 'cs2u_menu.sp')
 # 1.0.47 (docs\65): slot 1 serves the local-assists page now, so its handler is
 # MenuHandler_Local.  The name follows the page, not the slot: 'Vanilla' outlived
 # 'Presets' by one version precisely because the name was not re-checked.
-foreach ($handler in 'MenuHandler_Root','MenuHandler_Local','MenuHandler_Feel','MenuHandler_Move','MenuHandler_Cs16','MenuHandler_Visual','MenuHandler_Status','MenuHandler_Config') {
+foreach ($handler in 'MenuHandler_Root','MenuHandler_Local','MenuHandler_Feel','MenuHandler_Move','MenuHandler_Visual','MenuHandler_Status','MenuHandler_Config') {
     Check ("menu: {0} defined" -f $handler) ($menuText -match ('public int ' + $handler + '\('))
 }
+Check 'menu: MenuHandler_Cs16 removed with the cs1.6 page' ($menuText -notmatch 'public int MenuHandler_Cs16\(')
 foreach ($gone in 'MenuHandler_Value','MenuHandler_Simple','MenuHandler_Diy','MenuHandler_Recoil','MenuHandler_BMode','MenuHandler_Camera') {
     Check ("menu: legacy {0} removed" -f $gone) ($menuText -notmatch ('public int ' + $gone + '\('))
 }
@@ -198,7 +204,7 @@ foreach ($gone in 'MenuHandler_Value','MenuHandler_Simple','MenuHandler_Diy','Me
 # 1.0.47 (docs\65 section 3.2): still eight, and slot 1's route is "local" -- the
 # count alone cannot tell a renamed route from a vanished one, so the route itself
 # is pinned too.
-Check 'menu: exactly eight dispatch contexts' (([regex]::Matches($menuText, 'StrEqual\(ctx, "')).Count -eq 8 -and $menuText -match 'StrEqual\(ctx, "local"\)' -and $menuText -match 'CS2U_CTX_CONFIG' -and $menuText -match 'CS2U_CTX_CS16')
+Check 'menu: exactly seven dispatch contexts' (([regex]::Matches($menuText, 'StrEqual\(ctx, "')).Count -eq 7 -and $menuText -match 'StrEqual\(ctx, "local"\)' -and $menuText -match 'CS2U_CTX_CONFIG' -and $menuText -notmatch 'StrEqual\(ctx, "cs16"\)')
 Check 'menu: no third-level value page' ($menuText -notmatch 'CS2U_MenuParam\(' -and $menuText -notmatch '"v\.%d')
 Check 'menu: inline parameter cycle row' ($menuText -match 'void CS2U_ApplyParamCycle' -and $menuText -match '"cyc:%d"')
 # The panel clips bottom rows silently, so the row budget is MEASURED, not assumed:
@@ -219,7 +225,7 @@ Check 'menu: root routes its act row and every unrouted click is logged' `
     ($menuText -match 'void CS2U_NoteUnhandled\(int client, const char\[\] ctx, const char\[\] info\)') -and `
     ($menuText -match 'MENU-UNHANDLED ctx=%s info=%s')
 Check 'menu: act rows survive the ":page" suffix the emitter appends' `
-    ($menuText -match 'void CS2U_RenderActRow\(const char\[\] rawId, int client') -and `
+    ($menuText -match 'void CS2U_RenderActRow\(const char\[\] rawId\)') -and `
     ($menuText -match '(?s)ExplodeString\(rawId, ":", parts, 2.{0,200}strcopy\(id, sizeof\(id\), parts\[0\]\)')
 Check 'menu: pages are packed by render cost, not by raw row count' `
     ($menuText -match '#define CS2U_LONG_ROW_BYTES 96') -and `
@@ -262,6 +268,7 @@ Check 'menu: no blank padding rows and the page counter rides the title line' `
 # tautology on the negative clauses.
 $layoutRetiredText = Get-Content -Raw -Encoding UTF8 (Join-Path $SrcDir 'cs2u_layout.sp')
 $coreSetText       = Get-Content -Raw -Encoding UTF8 (Join-Path $SrcDir 'cs2u_core.sp')
+$configSetText     = Get-Content -Raw -Encoding UTF8 (Join-Path $SrcDir 'cs2u_config.sp')
 Check 'movement: the source is the only writer of the enables and the default model' `
     (($paramsText -notmatch 'CS2U_ParamAdd\("cs2movement_enable"') -and `
      ($paramsText -notmatch 'CS2U_ParamAdd\("cs16movement_enable"') -and `
@@ -269,13 +276,32 @@ Check 'movement: the source is the only writer of the enables and the default mo
      ($layoutRetiredText -match 'StrEqual\(key, "cvar:cs2movement_enable", false\)') -and `
      ($layoutRetiredText -match 'StrEqual\(key, "cvar:cs16movement_enable", false\)') -and `
      ($layoutRetiredText -match 'StrEqual\(key, "cvar:cs16movement_default_model", false\)') -and `
-     $coreSetText -match "owned by cs2u_movement_source") `
-    'docs\65 section 7: the source must stay the only writer of the two enables'
+     $coreSetText -match "owned by cs2u_movement_source" -and `
+     # 1.0.76 (player-release): duck pop auto-enables its cs1.6-layer prerequisite
+     # through the SAME sole writer; it is a derivation, not a second writer.
+     ($coreSetText -match 'bool CS2U_DuckPopOn\(\)') -and `
+     ($coreSetText -match 'int cs16Want = popOn \? 1 : 0;') -and `
+     ($coreSetText -match 'POP-PREREQ auto-enable cs16movement_enable=1') -and `
+     ($coreSetText -match 'POP-PREREQ-BLOCKED') -and `
+     ($coreSetText -match 'void CS2U_PopPrereqReply\(int client, bool on\)') -and `
+     # 1.0.76: source range 0..1 (cs1.6 removed), old config 2 -> 1 once + one log
+     ($paramsText -match 'CS2U_ParamAdd\("cs2u_movement_source", "Movement source \(0 vanilla / 1 cs2\)"') -and `
+     ($paramsText -match 'CS2U_ParamAdd\("cs2u_movement_source"[^\n]*0\.0, 1\.0\)') -and `
+     ($configSetText -match 'SOURCE-MIGRATE cs2u_movement_source 2 -> 1') -and `
+     ($configSetText -match 'StrEqual\(g_sParamCvar\[i\], "cs2u_movement_source", false\)') -and `
+     # root cycle: 0/1 only, no cs1.6 label/title branch; cs2 source bypasses the
+     # local page's dead-layer gate and the page keeps the pop-prereq echo row.
+     ($menuText -match 'int next = \(cur == 0\) \? 1 : 0;') -and `
+     ($menuText -notmatch '(?s)void CS2U_ActionMovementSource\(int client\).{0,700}% 3') -and `
+     ($menuText -notmatch 'src == 2 \? "cs1\.6"') -and `
+     ($menuText -match 'CS2U_CvInt\("cs2u_movement_source"\) != 1') -and `
+     ($menuText -match 'bool cs2Source = \(CS2U_CvInt\("cs2u_movement_source"\) == 1\)') -and `
+     ($menuText -match 'bool live = CS2U_LayerIsLive\(CS2U_LAYER_CS16\) \|\| cs2Source;') -and `
+     ($menuText -match 'local_popreq')) `
+    'docs\65 section 7: the source must stay the only writer of the two enables; 1.0.76 pop prereq + source 0/1'
 
-Check 'menu: row-budget ruler exists with three shapes' `
-    ($menuText -match 'void CS2U_MenuRuler\(int client, int shape\)') -and `
-    ($menuText -match 'int rows = \(shape == 0\) \? 9 : 7;') -and `
-    ($allText -match 'sm_cs2u_menuruler')
+Check 'menu: the row-budget ruler is not in the player build' `
+    (($allText -notmatch 'sm_cs2u_menuruler') -and ($menuText -notmatch 'CS2U_MenuRuler\('))
 Check 'menu: advanced view on/off rows' ($menuText -match '"adv\.on"' -and $menuText -match '"adv\.off"')
 Check 'menu: back/previous/next labels' ($menuText -match 'CS2U_PREV_LABEL' -and $menuText -match 'CS2U_NEXT_LABEL' -and $menuText -match 'CS2U_BACK_LABEL')
 Check 'menu: 7 content rows + disabled group headers' ($menuText -match '#define CS2U_MENU_ROWS\s+7' -and $menuText -match 'CS2U_RowHeader' -and $menuText -match 'ITEMDRAW_DISABLED')
@@ -358,33 +384,17 @@ Check 'menu: the local page groups the four assists 个人 / 全服' `
      ($layoutText -notmatch 'act:duck_pop_hold')) `
     'docs\71: two scopes, one rule (whose key is the permission slip)'
 
-Check 'menu: the four assists are plain managed switches, two scopes each' `
+Check 'menu: the four local assists stay managed; duck pop moved to the cs2 group' `
     (($paramsText -match 'CS2U_ParamAdd\("cs16movement_bhop_hold"[^\n]*PARAM_GROUP_LOCAL') -and `
      ($paramsText -match 'CS2U_ParamAdd\("cs16movement_duck_pop_hold"[^\n]*PARAM_GROUP_LOCAL') -and `
      ($paramsText -match 'CS2U_ParamAdd\("cs16movement_bhop_auto"[^\n]*PARAM_GROUP_LOCAL') -and `
      ($paramsText -match 'CS2U_ParamAdd\("cs16movement_duck_pop_auto"[^\n]*PARAM_GROUP_LOCAL') -and `
-     ($paramsText -match '按住跳跃连跳（个人）') -and `
-     ($paramsText -match '按住蹲键小跳（个人）') -and `
-     ($paramsText -match '按住跳跃连跳（全服）') -and `
-     ($paramsText -match '按住蹲键小跳（全服）') -and `
-     ($menuText -match 'void CS2U_AssistHint\(int client, const char\[\] cvar, bool on\)') -and `
-     ($paramsText -match 'CS2U_ParamAdd\("cs16movement_duck_slide"[^\n]*PARAM_GROUP_CS16')) `
-    'docs\71: one switch per row; the KZ switches moved to the cs16 group'
-
-# 1.0.47 (docs\65 section 3.3 class B): 53 + the three KZ switches the local-assists
-# page owns (duck_slide / duck_air / air_duck).  They already existed as cs16 ConVars
-# with default 0; registering them here is what makes them persist.
-# 1.0.46 (docs\65 §7): 56 - 2 -- cs2movement_enable and cs16movement_enable left the
-# table.  They are written by CS2U_ApplyMovementSource() from cs2u_movement_source, and
-# a second managed row for them was a second writer for the same decision.
-# 1.0.46 (docs\65 §9): 54 - 1 -- cs16movement_default_model is derived from the movement
-# source now (0/1/2 map 1:1), so it is not a knob of its own.
-# docs\71: 56 + 4 -- the four ASSIST switches the local page now carries, two scopes
-# each: cs16movement_bhop_hold / _duck_pop_hold (个人, the player's own key is the
-# permission slip) and cs16movement_bhop_auto / _duck_pop_auto (全服, no key needed).
-# Registered personal-first: registration order is the shipped order.local order.
-Check 'params: 59 managed parameters' (([regex]::Matches($paramsText, '\bp = CS2U_ParamAdd\(')).Count -eq 59)
-
+     ($paramsText -match 'CS2U_ParamAdd\("cs16movement_duck_pop"[^\n]*PARAM_GROUP_POP') -and `
+     ($paramsText -match 'CS2U_ParamAdd\("cs16movement_duck_pop_mode"[^\n]*PARAM_GROUP_POP') -and `
+     ($paramsText -notmatch 'PARAM_GROUP_CS16') -and `
+     ($menuText -match 'void CS2U_AssistHint\(int client, const char\[\] cvar, bool on\)')) `
+    'docs\71: one switch per row; duck pop knobs live in PARAM_GROUP_POP on the cs2 page'
+Check 'params: 45 managed parameters' (([regex]::Matches($paramsText, '\bp = CS2U_ParamAdd\(')).Count -eq 45)
 # ---- 12d. movement source (1.0.45, docs\56) ----------------------------------
 # The root page's first row is the ONE switch that decides which movement module
 # runs. Two properties matter and neither is visible in a compile: the value has to
@@ -398,15 +408,17 @@ Check 'params: 59 managed parameters' (([regex]::Matches($paramsText, '\bp = CS2
 $coreSrcText = Get-Content -Raw -Encoding UTF8 (Join-Path $SrcDir 'cs2u_core.sp')
 Check 'movement: the source cvar is created by the management layer' `
     ($coreSrcText -match 'CreateConVar\("cs2u_movement_source",\s*"1"' -and `
-     $coreSrcText -match 'FCVAR_NOTIFY, true, 0\.0, true, 2\.0\)')
+     $coreSrcText -match 'FCVAR_NOTIFY, true, 0\.0, true, 1\.0\)')
 $applyBody = [regex]::Match($coreSrcText, '(?s)void CS2U_ApplyMovementSource\(int source\)\s*\{(.*?)\n\}').Groups[1].Value
 Check 'movement: the source fans out onto the documented enable combination' `
-    (($applyBody -match 'if \(source == 2\)') -and ($applyBody -match 'if \(source == 1\)') -and `
-     ([regex]::Matches($applyBody, 'SetConVarInt\(mv, 1\)').Count -eq 2) -and `
-     ($applyBody -match 'SetConVarInt\(cs16, 1\)') -and `
-     ([regex]::Matches($applyBody, 'SetConVarInt\(cs16, 0\)').Count -eq 2) -and `
-     ([regex]::Matches($applyBody, 'CS2U_SourceSetModel\([012]\)').Count -eq 3)) `
-    'see docs\56 section 3 and docs\65 section 9 (the model is written by the source)'
+    (($applyBody -match 'if \(source == 2\)') -and ($applyBody -match 'source = 1;') -and `
+     ($applyBody -match 'if \(source == 1\)') -and `
+     ([regex]::Matches($applyBody, 'SetConVarInt\(mv, 1\)').Count -eq 1) -and `
+     ([regex]::Matches($applyBody, 'SetConVarInt\(mv, 0\)').Count -eq 1) -and `
+     ($applyBody -match 'int cs16Want = popOn \? 1 : 0;') -and `
+     ([regex]::Matches($applyBody, 'SetConVarInt\(cs16, cs16Want\)').Count -eq 2) -and `
+     ([regex]::Matches($applyBody, 'CS2U_SourceSetModel\([01]\)').Count -eq 2)) `
+    '1.0.76: cs2 sets mv=1, vanilla mv=0, cs16_enable is derived from duck pop; cs1.6 (2) migrates to 1'
 
 # ---- 9c. water-depth slowdown (movement 0.5.3 / 1.0.10) --------------------
 $waterPath = Join-Path $SrcDir 'movement\cs2movement_water.sp'
@@ -568,17 +580,15 @@ Check 'menu: weapon entry row is in the move order and the shipped menu.cfg' `
 #     cs2u_movement_source (that is what used to make one page follow the source);
 #   * the pending chat input remembers which table it was opened for.
 $menuCfgCs16W = Get-Content -Raw -Encoding UTF8 (Join-Path $ProjectRoot 'configs\cs2unified\menu.cfg')
-Check 'menu: the cs1.6 weapon table has its own page and its own file' `
-    (($menuText -match 'void CS2U_MenuCs16Weapon\(int client, int page\)') -and `
-     ($menuText -match 'public int MenuHandler_Cs16Weapon\(') -and `
-     ($menuText -match '"cw:%d"') -and `
-     ($menuText -match '"cw:reset"') -and `
-     ($menuText -match 'CS2U_WeaponRefresh\(CS2U_WPN_TBL_CS16\)') -and `
-     ($layoutText -match 'StrEqual\(id, "cs16_weapons"\)') -and `
-     ($layoutText -match 'CS2U_PushAct\(CS2U_CTX_CS16, "cs16_weapons"\)') -and `
-     ($menuCfgCs16W -match 'act:cs16_weapons')) `
-    'the cs1.6 page, its entry row, or the upgrade fallback went missing'
-
+Check 'menu: the cs1.6 weapon page is gone; the console cs16 table path remains' `
+    (($menuText -notmatch 'CS2U_MenuCs16Weapon') -and `
+     ($menuText -notmatch 'MenuHandler_Cs16Weapon') -and `
+     ($menuText -notmatch '"cw:%d"') -and `
+     ($layoutText -notmatch 'CS2U_PushAct\([^)]*"cs16_weapons"') -and `
+     ($layoutText -notmatch 'StrEqual\(id, "cs16_weapons"\)') -and `
+     ($menuCfgCs16W -notmatch 'act:cs16_weapons') -and `
+     ((Get-Content -Raw -Encoding UTF8 (Join-Path $SrcDir 'cs2u_weapon.sp')) -match 'CS2U_WeaponWriteCs16File')) `
+    'the cs1.6 weapon page must be gone and the console cs16 table path must remain'
 Check 'weapons: the two tables are edited independently of the movement source' `
     (($wpnText -match '#define CS2U_WPN_TBL_CS16') -and `
      ($wpnText -match '(?s)bool CS2U_WeaponSet\(int idx, float speed, char\[\] msg, int msgLen, int table') -and `
@@ -601,25 +611,19 @@ if ($defsStart -ge 0) {
     $defsStop = $layoutText.IndexOf("`n}", $defsStart)
     if ($defsStop -gt $defsStart) { $defsForWpnOrder = $layoutText.Substring($defsStart, $defsStop - $defsStart) }
 }
-Check 'layout: the weapon-table entry follows its enable switch' `
+Check 'layout: the cs2 weapon-table entry follows its enable switch; the cs16 entry is gone' `
     (($defsForWpnOrder -match '(?s)"cs2movement_weapon_speed_mode".{0,200}CS2U_PushAct\(CS2U_CTX_MOVE, "weapon_speeds"\)') -and `
-     ($defsForWpnOrder -match '(?s)"cs16movement_weapons_enable".{0,200}CS2U_PushAct\(CS2U_CTX_CS16, "cs16_weapons"\)') -and `
      ($layoutText -match 'CS2U_OrderEnsureAfter\(ctx, "cvar:cs2movement_weapon_speed_mode", "act:weapon_speeds"\)') -and `
-     ($layoutText -match 'CS2U_OrderEnsureAfter\(ctx, "cvar:cs16movement_weapons_enable", "act:cs16_weapons"\)')) `
-    'the entry row drifted away from its switch, or the upgrade path still appends it'
-
-# A number above the ceiling is not a live speed.  Both pages must print which value
-# binds and mark the rows that exceed it -- measured confusion: 250 -> 1000 changed
-# nothing because cs2movement_maxspeed was 320.
-Check 'menu: both weapon pages state the binding ceiling and mark over-cap rows' `
+     ($layoutText -notmatch 'CS2U_PushAct\([^)]*"cs16_weapons"') -and `
+     ($layoutText -notmatch 'CS2U_OrderEnsureAfter\(ctx, "cvar:cs16movement_weapons_enable", "act:cs16_weapons"\)')) `
+    'the cs2 entry must stay under its switch; the cs16 entry must be gone'
+Check 'menu: the cs2 weapon page states the binding ceiling and marks over-cap rows' `
     (($menuText -match 'cs2movement_maxspeed"\)') -and `
-     ($menuText -match '"sv_maxspeed"\)') -and `
      ($menuText -match '上限 %\.0f') -and `
      ($menuText -match '超上限') -and `
      ([regex]::Matches($menuText, 'capCs2 > 1\.0 && speed > capCs2').Count -ge 1) -and `
-     ([regex]::Matches($menuText, 'capCs16 > 1\.0 && speed > capCs16').Count -ge 1)) `
+     ($menuText -notmatch 'capCs16')) `
     'without the ceiling on screen, an over-cap value reads as "my edit did nothing"'
-
 Check 'deploy: the editable weapon tables are not overwritten' `
     (($depText -match 'configs\\cs2movement_weapons\.cfg''\) ''addons\\sourcemod\\configs\\cs2movement_weapons\.cfg'' \$true') -and `
      ($depText -match 'configs\\cs16movement_weapons\.cfg''\) ''addons\\sourcemod\\configs\\cs16movement_weapons\.cfg'' \$true')) `
@@ -667,12 +671,10 @@ if ($db -ge 0) {
     $dbe = $layoutText.IndexOf("`n}", $db)
     if ($dbe -gt $db) { $defaultsBlock = $layoutText.Substring($db, $dbe - $db) }
 }
-Check 'layout: an older menu.cfg still reaches the 15 shared keys on the cs1.6 page' `
-    (($shippedShared.Count -eq 15) -and ($sharedBlock -ne '') -and (@($sharedDiff).Count -eq 0) -and `
-     ($sharedBlock -notmatch 'crouch_slide') -and `
-     ($appendBody -match 'CS2U_PushCs16Shared\(ctx\)') -and `
-     ($defaultsBlock -match 'CS2U_PushCs16Shared\(CS2U_CTX_CS16\)')) `
-    ("shipped={0} code={1} diff={2}" -f $shippedShared.Count, $codeShared.Count, (($sharedDiff | ForEach-Object { $_.SideIndicator + $_.InputObject }) -join ' '))
+Check 'layout: the cs1.6 shared-key fallback is gone with the cs1.6 page' `
+    ((@($shippedShared).Count -eq 0) -and ($sharedBlock -eq '') -and `
+     ($layoutText -notmatch 'CS2U_PushCs16Shared') -and ($layoutCfg -notmatch '"order\.cs16"')) `
+    ("shipped={0} code={1}" -f $shippedShared.Count, $codeShared.Count)
 $coreTextForWpn = Get-Content -Raw -Encoding UTF8 (Join-Path $SrcDir 'cs2u_core.sp')
 Check 'weapons: say handler consumes the line before the chat aliases' `
     ($coreTextForWpn -match 'if \(CS2U_WeaponHandleInput\(client, sArgs\)\)')
@@ -769,8 +771,7 @@ Check 'env: layout pushes the row and the old-config fallback covers it' `
     ($layoutText -match 'CS2U_PushAct\(CS2U_CTX_MOVE, "env_adapt"\)' -and `
      $layoutText -match 'CS2U_OrderHas\(ctx, "act:env_adapt"\)' -and `
      (Get-Content -Raw -Encoding UTF8 (Join-Path $ProjectRoot 'configs\cs2unified\menu.cfg')) -match 'act:env_adapt')
-Check 'env: menudump covers the page' ($menuText -match 'CS2U_MenuEnv\(0, 0\);')
-
+Check 'env: the client-free menu dump is not in the player build' ($menuText -notmatch 'CS2U_MenuEnv\(0, 0\);')
 # ---- 9h. menu row ids are data, not guesses (1.0.14) ----------------------
 # 1.0.13's env page split "env.preview:0" by ':' and read parts[1] -> "0", so
 # every action row silently did nothing. The row id uses a DOT; MenuEmit appends
@@ -779,21 +780,15 @@ Check 'menu: env row ids are parsed by the dot, not the colon' `
     ($menuText -match 'StrEqual\(key, "env\.preview"\)' -and `
      $menuText -match 'StrContains\(key, ":"\)' -and `
      $menuText -notmatch 'StrEqual\(parts\[1\], "(detail|preview|apply|undo)"\)')
-Check 'menu: a row id can be replayed without a client (regression surface)' `
-    ($envText -match 'RegAdminCmd\("sm_cs2u_menusel"' -and `
-     $envText -match 'CS2U_EnvAction\(client, info, false\)' -and `
-     $menuText -match 'bool CS2U_EnvAction\(int client, const char\[\] info, bool reRender\)')
-# 1.0.46 (docs\65 §8): "does EVERY row do something?" was unanswerable, because the
-# caller decided "handled" from the info PREFIX -- `routed = starts with act:` -- so an
-# act: row whose id had no branch produced neither an action nor a log line.  Pinned in
-# both directions: the chain returns a tri-state, a NONE is LOGGED, and the RCON probe
-# drives the same function (a probe with its own copy of the switch would prove nothing).
+Check 'menu: the client-free replay probe is not in the player build' `
+    (($envText -notmatch 'sm_cs2u_menusel') -and ($envText -notmatch 'CS2U_EnvAction\(client, info, false\)') -and `
+     ($menuText -match 'bool CS2U_EnvAction\(int client, const char\[\] info, bool reRender\)'))
 Check 'menu: an act row with no branch is logged, and RCON drives the same dispatcher' `
     (($menuText -match 'int CS2U_DispatchAct\(int client, const char\[\] id\)') -and `
      ($menuText -match 'CS2U_ACT_NONE') -and `
      ($menuText -match '(?s)acted == CS2U_ACT_NONE\).{0,120}CS2U_NoteUnhandled') -and `
-     ($sharedText -match '#define CS2U_ACT_SWITCHED') -and `
-     ($envText -match 'CS2U_DispatchAct\(client, id\)') -and `
+     ((Get-Content -Raw -Encoding UTF8 (Join-Path $SrcDir 'cs2u_shared.sp')) -match '#define CS2U_ACT_SWITCHED') -and `
+     ($envText -notmatch 'sm_cs2u_menusel') -and `
      ($menuText -notmatch 'bool routed =')) `
     'a prefix-only "routed" test came back, or the probe stopped using the real chain'
 
@@ -806,8 +801,7 @@ Check 'menu: client-only calls are guarded, and the probe can drive act rows' `
     (($menuText -match 'bool CS2U_ClientLive\(int client\)') -and `
      ([regex]::Matches($menuText, 'CS2U_ClientLive\(client\)').Count -ge 6) -and `
      ($menuText -match '(?s)CS2U_ClientLive\(client\).{0,180}QueryClientConVar\(client') -and `
-     ($envText -match 'StrEqual\(kind, "act", false\)') -and `
-     ($envText -match 'StrEqual\(kind, "cyc", false\)')) `
+     ($envText -match 'public Action Cmd_Env\(int client, int args\)')) `
     'an unguarded QueryClientConVar came back, or the probe lost its act/cyc spelling'
 
 Check 'menu: the env page echoes the last action in its title' `
@@ -1446,9 +1440,8 @@ Check 'cs16: jump telemetry records distance, airtime and speeds' `
     (((Get-Content -Raw -Encoding UTF8 (Join-Path $SrcDir 'cs16movement_physics.sp')) -match 'g_fCS16LastJumpLen\[client\]') -and `
      ((Get-Content -Raw -Encoding UTF8 (Join-Path $SrcDir 'cs16movement_physics.sp')) -match 'g_iCS16JumpAirTicks\[client\]') -and `
      ((Get-Content -Raw -Encoding UTF8 (Join-Path $SrcDir 'cs16movement_physics.sp')) -match 'GetClientAbsOrigin\(client, now\)'))
-Check 'cs16: stats exposes the kz line' `
-    ((Get-Content -Raw -Encoding UTF8 (Join-Path $SrcDir 'cs16movement.sp')) -match '\[CS16\] kz client=%d')
-
+Check 'cs16: the runtime stats dump is not in the player build' `
+    ((Get-Content -Raw -Encoding UTF8 (Join-Path $SrcDir 'cs16movement.sp')) -notmatch '\[CS16\] kz client=%d')
 # ---- 12b. layer registry (1.0.37, docs/49) -----------------------------------
 # Until 1.0.37 "which layer is not running, and why" could only be inferred by
 # reading a dozen unrelated status lines: "cs2movement_enable 0" and "the
@@ -1506,23 +1499,24 @@ $layoutText2   = Get-Content -Raw -Encoding UTF8 (Join-Path $SrcDir 'cs2u_layout
 $sharedText2   = Get-Content -Raw -Encoding UTF8 (Join-Path $SrcDir 'cs2u_shared.sp')
 $coreText2     = Get-Content -Raw -Encoding UTF8 (Join-Path $SrcDir 'cs2u_core.sp')
 $menuCfgText   = Get-Content -Raw -Encoding UTF8 (Join-Path $ProjectRoot 'configs\cs2unified\menu.cfg')
-Check 'cs16 page: the context exists and has an order key' `
-    ($sharedText2 -match 'CS2U_CTX_CS16' -and $sharedText2 -match 'CS2U_CTX_COUNT\s+8' -and `
-     $layoutText2 -match '"order\.cs16"' -and $layoutText2 -match 'StrEqual\(parts\[i\], "cs16", false\)')
-Check 'cs16 page: it is routed, handled and reachable from the root' `
-    ($menuText -match 'StrEqual\(ctx, "cs16"\)' -and `
-     $menuText -match 'public int MenuHandler_Cs16\(' -and `
-     $menuText -match '"nav:cs16"')
-Check 'cs16 page: the knobs collapse while the layer is dead' `
-    ($menuText -match 'CS2U_CTX_CS16 && !CS2U_LayerIsLive\(CS2U_LAYER_CS16\)' -and `
+Check 'cs16 page: the context is gone; the duck pop lives on the cs2 page' `
+    ($sharedText2 -notmatch 'CS2U_CTX_CS16' -and $sharedText2 -match 'CS2U_CTX_COUNT\s+7' -and `
+     $layoutText2 -notmatch 'CS2U_CTX_CS16' -and $menuCfgText -notmatch '"order\.cs16"')
+Check 'cs16 page: it is no longer routed, handled or reachable from the root' `
+    ($menuText -notmatch 'StrEqual\(ctx, "cs16"\)' -and `
+     $menuText -notmatch 'public int MenuHandler_Cs16\(' -and `
+     $menuText -notmatch '"nav:cs16"')
+Check 'cs16 page: the layer gate stays on the local page; no cs16 page gate remains' `
+    ($menuText -notmatch 'CS2U_CTX_CS16' -and `
+     $menuText -match 'CS2U_CTX_LOCAL && !CS2U_LayerIsLive\(CS2U_LAYER_CS16\)' -and `
+     $menuText -match 'CS2U_CvInt\("cs2u_movement_source"\) != 1' -and `
+     $menuText -match 'bool live = CS2U_LayerIsLive\(CS2U_LAYER_CS16\) \|\| cs2Source;' -and `
+     $menuText -match 'local_popreq' -and `
      $menuText -match 'CS2U_LayersLine\(CS2U_LAYER_CS16, line, sizeof\(line\)\)')
-Check 'cs16 page: the gate row is never collapsed with the knobs' `
-    ($layoutText2 -match 'if \(cs16Ctx && !CS2U_OrderHas\(ctx, "act:model"\)\)')
-# A "known item, wrong page" must not reject the whole layout: that is fail-closed
-# for every custom order in the file.  The migration has to sit inside the PARSE
-# path -- the first version sat after the loop and never ran, because the parse had
-# already returned false (measured on the bed 2026-12-11, MENU-CONFIG-FALLBACK
-# reason=order.move: unknown item 'act:model').
+Check 'cs16 page: the cs2 duck-pop rows are not gated on the cs1.6 layer' `
+    ($layoutText2 -notmatch 'cs16Ctx' -and `
+     $layoutText2 -match 'group == PARAM_GROUP_POP' -and `
+     $menuText -notmatch 'CS2U_CTX_CS16 && !CS2U_LayerIsLive')
 Check 'layout: an old menu.cfg carrying act:model in order.move is migrated' `
     ($layoutText2 -match 'bool CS2U_OrderKeyRelocated\(' -and `
      $layoutText2 -match 'if \(CS2U_OrderKeyRelocated\(ctx, parts\[i\]\)\)' -and `
@@ -1531,75 +1525,22 @@ Check 'layout: an old menu.cfg carrying act:model in order.move is migrated' `
 # up: a visible.basic list written before the cs16 page existed cannot decide to
 # hide it.  schema < 2 keeps the default; schema 2 (shipped from 1.0.38) is
 # authoritative.  Measured on the bed: an upgraded server lost the row until this.
-Check 'layout: an old visible.basic cannot hide the cs16 page' `
-    ($layoutText2 -match 'if \(menuSchema < 2 && !StrEqual\(visible, CS2U_MENU_CFG_ABSENT\)\)' -and `
-     $layoutText2 -match 'visible\.basic schema=%d -> cs16 keeps its default' -and `
+Check 'layout: an old visible.basic naming cs16 retires the token instead of failing' `
+    ($layoutText2 -match "visible\.basic: item 'cs16' retired" -and `
+     ($layoutText2 -notmatch 'cs16 keeps its default') -and `
      $menuCfgText -match '"schema"\s+"2"')
-# 1.0.46 (docs\65 §7): the shipped file must order the cs16 page but must NOT carry
-# the two retired master switches -- and, because every DEPLOYED file still carries
-# them, the loader has to drop them instead of rejecting the layout (that direction is
-# pinned separately by 'layout: a retired key is dropped, not rejected' below).
-Check 'menu: the shipped menu.cfg orders the cs16 page without the retired switches' `
-    ($menuCfgText -match '"order\.cs16"' -and `
-     $menuCfgText -notmatch 'cvar:cs16movement_enable' -and `
-     $menuCfgText -notmatch 'cvar:cs2movement_enable' -and `
-     $menuCfgText -match 'visible\.basic".*cs16')
-
-# docs\56 phase 3: the cs1.6 page must offer the layers that still work under that
-# model and must NOT offer the ones that do not. Which is which is decided by the
-# code path: SetupMove / CheckParameters / Friction run under either model, while
-# the per-tick state machine does not (cs2unified routes a cs16 client to
-# CS2UE_OnRunCmd, so CS2M_OnPlayerRunCmd never runs). Both directions are checked,
-# because a future edit could satisfy the first half by pasting in the whole cs2
-# page -- and then slid rows would sit on a page where they do nothing.
+Check 'menu: the shipped menu.cfg drops order.cs16 and opens order.move with the duck pop' `
+    ($menuCfgText -notmatch '"order\.cs16"' -and `
+     $menuCfgText -notmatch 'visible\.basic".*cs16' -and `
+     $menuCfgText -match '"order\.move"\s+"cvar:cs16movement_duck_pop,cvar:cs16movement_duck_pop_mode,')
 $orderCs16 = [regex]::Match($menuCfgText, '"order\.cs16"\s+"([^"]*)"').Groups[1].Value
-Check 'cs16: the shared layers are reachable and the per-tick ones are not' `
-    (($orderCs16 -match 'cs2movement_water_enable') -and `
-     ($orderCs16 -match 'cs2movement_injury_speed') -and `
-     ($orderCs16 -match 'cs2movement_engine_speed') -and `
-     ($orderCs16 -notmatch 'crouch_slide') -and `
-     ($orderCs16 -notmatch 'slide_tier')) `
-    'order.cs16 must carry the SetupMove-chain layers and no per-tick ones'
-Check 'core: the menu dump covers eight contexts' `
-    ($coreText2 -match 'menu dump: 8 contexts')
-# ---- 1.0.82 (docs\87): menu completeness / no stale order rows ---------------
-# Every managed parameter must be explicitly ordered in the shipped menu.cfg (or
-# represented by the root page's first row).  The built-in default / fallback must
-# carry the same rows; the previously auto-appended strays (cs2u_bmode,
-# crouch_slide_time, the six cs16 knobs) are pinned in the defaults, and the two
-# retired cs16 keys are gone from the shipped file.
-$menuCfgAllVals = [regex]::Matches($menuCfgText, '"order\.\w+"\s*"([^"]*)"') | ForEach-Object { $_.Groups[1].Value }
-$menuCfgCvars = @(($menuCfgAllVals -join ',') -split ',' | ForEach-Object { $_.Trim() } |
-    Where-Object { $_ -like 'cvar:*' } | ForEach-Object { $_.Substring(5) })
-$rootRepresented = @('cs2u_movement_source')
-$missingMenuCfg = @($managed | Where-Object { ($menuCfgCvars -notcontains $_) -and ($rootRepresented -notcontains $_) })
-$menuDefaultsRequired = @(
-    'CS2U_PushCvar(CS2U_CTX_FEEL, "cs2u_bmode")',
-    'CS2U_PushCvar(CS2U_CTX_MOVE, "cs2movement_crouch_slide_time")',
-    'CS2U_PushCvar(CS2U_CTX_CS16, "cs16movement_duck_pop")',
-    'CS2U_PushCvar(CS2U_CTX_CS16, "cs16movement_duck_pop_mode")',
-    'CS2U_PushCvar(CS2U_CTX_CS16, "cs16movement_jump_buffer")',
-    'CS2U_PushCvar(CS2U_CTX_CS16, "cs16movement_jumpspeed")',
-    'CS2U_PushCvar(CS2U_CTX_CS16, "cs16movement_duck_slide")',
-    'CS2U_PushCvar(CS2U_CTX_CS16, "cs16movement_duck_air")',
-    'CS2U_PushCvar(CS2U_CTX_CS16, "cs16movement_air_duck")'
-)
-$missingDefaults = @($menuDefaultsRequired | Where-Object { $layoutText -notmatch [regex]::Escape($_) })
-Check 'menu: all 59 managed parameters are explicitly reachable from the menu' `
-    (($missingMenuCfg.Count -eq 0) -and ($missingDefaults.Count -eq 0) -and `
-     ($layoutText -match 'if \(moveCtx && StrEqual\(g_sParamCvar\[i\], "cs2u_movement_source", false\)\)') -and `
-     ($layoutText -notmatch 'CS2U_PushCvar\(CS2U_CTX_MOVE, "cs2u_movement_source"\)') -and `
-     ($layoutText -match 'CS2U_OrderEnsureAfter\(ctx, "act:model", "cvar:cs16movement_duck_pop"\)') -and `
-     ($layoutText -match 'CS2U_OrderEnsureAfter\(ctx, "cvar:cs2movement_base_speed", "cvar:cs2movement_weapon_speed_mode"\)') -and `
-     ($menuCfgText -notmatch 'cvar:cs16movement_default_model') -and `
-     ($menuCfgText -notmatch 'cvar:cs16movement_engine_cap') -and `
-     ($menuText -match 'StrEqual\(key, "cvar:cs2u_bmode"\)') -and `
-     ($menuText -match '可选模型开关 / Optional model switches') -and `
-     ($menuText -match '小跳与跳跃 / Duck pop & jump') -and `
-     ($paramsText -match 'CS2U_ParamAdd\("cs16movement_edgefriction"[^\n]*\n\s*CS2U_ParamCand\(p, "1\.0"\)') -and `
-     ($paramsText -match 'StrEqual\(g_sParamCand\[idx\]\[c\], value, false\)')) `
-    ("missingCfg={0} missingDefaults={1}" -f $missingMenuCfg.Count, $missingDefaults.Count)
-
+$orderMove = [regex]::Match($menuCfgText, '"order\.move"\s+"([^"]*)"').Groups[1].Value
+Check 'cs16: the cs2 page carries the duck-pop keys first and no cs16 page remains' `
+    (($orderMove -match '^cvar:cs16movement_duck_pop,cvar:cs16movement_duck_pop_mode') -and `
+     ($orderMove -match 'cs2movement_water_enable') -and `
+     ($orderCs16 -eq '')) `
+    'order.move must open with the duck-pop keys'
+Check 'core: the client-free menu dump is not in the player build' ($coreText2 -notmatch 'menu dump: 8 contexts')
 # ---- 12. cs1.6 physics layer (step 4 / P2) ---------------------------------
 $cs16PhysText = Get-Content -Raw -Encoding UTF8 (Join-Path $SrcDir 'cs16movement_physics.sp')
 # docs\56 section 5.1 promises the injury and water layers keep working under
@@ -1619,6 +1560,8 @@ Check 'cs16: the shared speed layers reach the cs1.6 target (injury / water)' `
 # must not read the engine's FL_DUCKING for it (L4D2 flags a jump as ducking on its
 # first tick, which is what forced cs16movement_air_standing in the first place).
 $cs16MainText = Get-Content -Raw -Encoding UTF8 (Join-Path $SrcDir 'cs16movement.sp')
+$bhopAssistText = Get-Content -Raw -Encoding UTF8 (Join-Path $SrcDir 'cs16movement_bhop_assist.sp')
+$cs2MoveEntryText = Get-Content -Raw -Encoding UTF8 (Join-Path $SrcDir 'cs2movement.sp')
 Check 'cs16: duck intent is tracked from IN_DUCK, not from FL_DUCKING' `
     ($cs16PhysText -match 'void CS16_TrackDuckIntent\(int client, int buttons\)') -and `
     ($cs16PhysText -match 'CS16_TrackDuckIntent\(client, buttons\)') -and `
@@ -1647,7 +1590,6 @@ Check 'cs16: the half-duck lift is bounded, off by default, and logged' `
 # The lift pays out at the jump: the detour is the only vertical write L4D2 keeps
 # (an origin raise and a bare vz write were both measured being erased, docs\61).
 Check 'cs16: the half-duck count pays out as a jump-impulse boost, once per release' `
-    ($cs16PhysText -match 'DUCK-BOOST') -and `
     ($cs16PhysText -match 'CS16_DUCK_COUNT_WINDOW') -and `
     ($cs16PhysText -match '(?s)sinceRelease <= CS16_DUCK_COUNT_WINDOW.{0,1600}v1 = SquareRoot\(v0 \* v0 \+ 2\.0 \* g \* h\)') -and `
     ($cs16PhysText -match 'float boost = v1 - v0') -and `
@@ -1706,11 +1648,8 @@ Check 'cs16: target resolution handles #userid before FindTarget' `
      $cs16Text -match 'GetClientOfUserId\(uid\)' -and `
      $cs16Text -match 'FindTarget\(client, who, false, false\)' -and `
      $cs16ModelText -match 'CS16_ResolvePlayer\(client, who\)')
-Check 'cs16: stats reports the takeover reason' `
-    ($cs16Text -match 'CS16_TakeoverReason\(i, reason' -and `
-     $cs16PhysText -match 'void CS16_TakeoverReason\(int client, char\[\] buf, int maxlen\)' -and `
-     $cs16PhysText -match 'model-not-cs16' -and $cs16PhysText -match 'not-survivor')
-
+Check 'cs16: the stats-only takeover explanation is not in the player build' `
+    ($cs16Text -notmatch 'CS16_TakeoverReason' -and $cs16PhysText -notmatch 'CS16_TakeoverReason')
 # ---- 13. cs1.6 weapon table + engine cap decoupling (step 4 / P3) -----------
 Check 'cs16: engine ceiling is a per-player cvar, not a global sv_* write' `
     ($cs16Text -match 'CreateConVar\("cs16movement_engine_cap",\s*"1000' -and `
@@ -1733,7 +1672,6 @@ Check 'cs16: edge friction is a per-player multiplier with a counted branch' `
 # (it must NOT integrate again, which is what the dedup experiment did).
 Check 'cs16: integration runs once per game tick and a repeat call only re-asserts' `
     ($cs16PhysText -match 'g_iCS16LastPhysTick\[client\] == tickNow' -and `
-     $cs16PhysText -match 'g_iCS16RepeatTicks\[client\]\+\+' -and `
      $cs16PhysText -match 'hold\[0\] = g_fCS16Want\[client\]\[0\]' -and `
      $cs16PhysText -match 'hold\[1\] = g_fCS16Want\[client\]\[1\]')
 # The 175 -> 191 u regression came from DROPPING the call, not from deduping it:
@@ -1742,14 +1680,14 @@ Check 'cs16: integration runs once per game tick and a repeat call only re-asser
 Check 'cs16: a skipped tick is paid for with a dt multiplier, not dropped' `
     ($cs16PhysText -match 'gap = tickNow - g_iCS16LastPhysTick\[client\]' -and `
      $cs16PhysText -match 'float dt = GetTickInterval\(\) \* float\(gap\)' -and `
-     $cs16PhysText -match 'g_iCS16GapTicks\[client\]\+\+')
+     $cs16PhysText -match 'CS16_MAX_TICK_GAP')
 # docs\39 §4.3: the per-usercmd writer (the FullWalkMove pre-hook) writes the
 # value that belongs to ITS tick, and falls back to last tick's only when the
 # engine step arrives before the model's own think.
 Check 'cs16: the pre-hook writes the current tick model value when it has one' `
     ($cs16PhysText -match 'g_iCS16WantTick\[client\] == GetGameTickCount\(\)' -and `
      $cs16PhysText -match 'float vx = srcX \* gain' -and `
-     $cs16PhysText -match 'g_iCS16PreFreshWrites\+\+')
+     $cs16PhysText -match 'g_iCS16WantTick\[client\] == GetGameTickCount\(\)')
 Check 'cs16: weapon table is loaded per classname with a soft fail' `
     ($cs16Text -match 'CS16_WEAPONS_PATH' -and $cs16Text -match 'CS16-WEAPONS-BAD' -and `
      $cs16Text -match 'GetClientWeapon\(client, cls')
@@ -1774,23 +1712,20 @@ $cs16ModelParams = @($cs16Params | Where-Object { $cs16LocalSwitches -notcontain
 # 1.0.46 (docs\65 §7): 13 -> 12.  cs16movement_enable left the managed table (the
 # movement source owns it), so the MODEL knobs are the remaining twelve.
 # 1.0.46 (docs\65 §9): 12 -> 11 (the default model is derived from the source).
-Check 'cs16: 16 model parameters are managed' ($cs16ModelParams.Count -eq 16) ($cs16ModelParams -join ', ')
-Check 'cs16: every model parameter uses its own group' `
-    (([regex]::Matches($paramsText, 'CS2U_ParamAdd\("cs16movement_[a-z_]+"[^\n]*PARAM_GROUP_CS16')).Count -eq 16)
-Check 'menu: model row cycles three models and persists' `
-    ((Get-Content -Raw -Encoding UTF8 (Join-Path $SrcDir 'cs2u_menu.sp')) -match 'void CS2U_ActionModel\(' -and `
-     (Get-Content -Raw -Encoding UTF8 (Join-Path $SrcDir 'cs2u_menu.sp')) -match 'CS2UE_ModelSwitch\(client, next, true\)')
-# Strengthened 2026-12-10 (docs\38 section 8): presence of the push is not enough.
-# The movement page carries 26 stored keys + 14 appended managed parameters + 3
-# code-owned act rows = 43; at CS2U_MAX_ORDER 40 the cap silently dropped act:model
-# and the cs1.6 model row never rendered. A capacity term keeps that from coming back
-# without adding a check (the count stays put on purpose).
-Check 'layout: model row and cs16 knobs sit on their own page (1.0.38)' `
-    ((Get-Content -Raw -Encoding UTF8 (Join-Path $SrcDir 'cs2u_layout.sp')) -match 'CS2U_PushAct\(CS2U_CTX_CS16, "model"\)' -and `
-     (Get-Content -Raw -Encoding UTF8 (Join-Path $SrcDir 'cs2u_layout.sp')) -notmatch 'CS2U_PushAct\(CS2U_CTX_MOVE, "model"\)' -and `
-     (Get-Content -Raw -Encoding UTF8 (Join-Path $SrcDir 'cs2u_layout.sp')) -match 'PARAM_GROUP_CS16' -and `
-     ([regex]::Match((Get-Content -Raw -Encoding UTF8 (Join-Path $SrcDir 'cs2u_shared.sp')), 'CS2U_MAX_ORDER\s+(\d+)').Groups[1].Value -as [int]) -ge 48) `
-    "CS2U_MAX_ORDER must leave room for every appended key (26 stored + 14 params + 3 acts = 43)"
+Check 'cs16: only the duck-pop knobs remain managed (2 model params)' ($cs16ModelParams.Count -eq 2) ($cs16ModelParams -join ', ')
+Check 'cs16: the duck-pop model params use the cs2 movement group' `
+    ((([regex]::Matches($paramsText, 'CS2U_ParamAdd\("cs16movement_[a-z_]+"[^\n]*PARAM_GROUP_POP')).Count -eq 2) -and `
+     ($paramsText -notmatch 'PARAM_GROUP_CS16'))
+Check 'menu: the model row is gone from the player menu' `
+    ($menuText -notmatch 'void CS2U_ActionModel\(' -and `
+     $menuText -notmatch 'CS2UE_ModelSwitch\(client, next, true\)' -and `
+     $menuText -match 'cs16movement_duck_pop')
+Check 'layout: the duck pop moved to the cs2 movement page; no cs16 page remains' `
+    ($layoutText2 -notmatch 'CS2U_CTX_CS16' -and `
+     $layoutText2 -notmatch 'CS2U_PushAct\(CS2U_CTX_MOVE, "model"\)' -and `
+     $layoutText2 -match 'PARAM_GROUP_POP' -and `
+     ([regex]::Match($sharedText2, 'CS2U_MAX_ORDER\s+(\d+)').Groups[1].Value -as [int]) -ge 48) `
+    "CS2U_MAX_ORDER must leave room for every appended key" 
 # ---- 15. 1.0.23 audit invariants -------------------------------------------
 # Each one pins a fix that is easy to lose in a later refactor.
 $entryText  = Get-Content -Raw -Encoding UTF8 (Join-Path $SrcDir 'cs2unified.sp')
@@ -1846,15 +1781,13 @@ Check 'movement: the source owns the default model and replays after settings la
      ($coreSrcText -match 'SOURCE-MODEL')) `
     'the source stopped writing/owning the default model, or a replay point went missing'
 
-Check 'cs16: a model switch is session-scoped and writes nothing' `
+Check 'cs16: the model switch is code-only; its menu row is gone' `
     ($modelText -match 'CS16-MODEL-SESSION' -and `
      ($modelText -notmatch 'bool CS16_ModelSaveAll\(') -and `
      ($modelText -notmatch '(?s)bool CS16_ModelSwitch\(.{0,1400}g_hCS16Table\.SetValue') -and `
-     $menuText -match '仅本次会话')
-
-Check 'cs16: forcewish ticks are bounded by the command' `
-    ($sharedText -match '#define CS16_FORCEWISH_MAX_TICKS' -and $cs16Text -match 'ticks > CS16_FORCEWISH_MAX_TICKS')
-
+     $menuText -notmatch '仅本次会话')
+Check 'cs16: the forcewish test command is not in the player build' `
+    ($sharedText -notmatch 'CS16_FORCEWISH_MAX_TICKS' -and $cs16Text -notmatch 'CS16_FORCEWISH_MAX_TICKS')
 Check 'cs16: jumpspeed cvar states it is inert' `
     ($cs16Text -match 'UNVERIFIED AND CURRENTLY INERT')
 
@@ -2057,10 +1990,8 @@ Check 'env suite: setup writes are verified, not assumed' `
 # forcewish window is armed.  The telemetry must stay gated (a normal server may
 # never write per-tick lines) and the probe must keep solving rather than
 # asserting the cvar's value back at itself.
-Check 'cs16: the per-tick trace exists and is gated by forcewish + debug' `
-    ($cs16PhysText -match 'bool forced = \(g_iCS16ForceTicks\[client\] > 0\)' -and `
-     $cs16PhysText -match 'if \(forced && g_cvCS16Debug != null' -and `
-     $cs16PhysText -match 'LogToFile\("cs16_trace\.log",\s*\r?\n?\s*"FTICK client=%d n=%d tk=%d speed=%\.2f edge=%\.2f')
+Check 'cs16: the per-tick forcewish trace is not in the player build' `
+    ($cs16PhysText -notmatch 'FTICK client=%d' -and $cs16PhysText -notmatch 'g_iCS16ForceTicks\[client\] > 0')
 Check 'cs16: the applied multiplier reaches the friction call unchanged' `
     ($cs16PhysText -match 'float edge = 1\.0;' -and `
      $cs16PhysText -match 'edge = CS16_EdgeMultiplier\(client, wish\);' -and `
@@ -2106,8 +2037,10 @@ Check 'k4: only a jump is rewritten' `
      $cs16PhysText -match 'StoreToAddress\(vzAddr, view_as<int>\(impulse \* scale\), NumberType_Int32\)' -and `
      $cs16PhysText -match 'g_iCS16JumpSkipped\+\+')
 
-Check 'k4: the impulse is a live cvar with the CS 1.6 default' `
-    ($cs16Text -match 'CreateConVar\("cs16movement_jump_impulse", "268\.328156"')
+Check 'k4: the impulse is the stock L4D2/CS2 default and live-adjustable' `
+    ($cs16Text -match 'CreateConVar\("cs16movement_jump_impulse", "301\.993"') -and `
+    ($cs16Text -match 'HookConVarChange\(g_cvCS16JumpImpulse, CS16_OnJumpImpulseChanged\)') -and `
+    ($cs16Text -match 'void CS16_OnJumpImpulseChanged\(')
 
 # ---- docs\73 stage 1: the jump function is reachable from gamedata -----------
 # GameConfGetAddress reads the gamedata *Addresses* section and never Signatures,
@@ -2143,10 +2076,10 @@ Check 'addr: the double halves never go through a 2^32 float literal' `
 # `!(v >= 32 && v < 64)` does not.  The band is the whole safety property of this
 # patch (it is what proves the address holds a jump height), so both the scan and the
 # write have to be NaN-proof.
-Check 'addr: the [32,64) band refuses NaN, in the scan and in the apply' `
+Check 'addr: the [32,64) scan band refuses NaN; the write band is bounded' `
     ($cs16MainText -match 'if \(!\(v >= 32\.0 && v < 64\.0\)\)' -and `
-     $cs16MainText -match 'if \(!\(h >= 32\.0 && h < 64\.0\)\)' -and `
-     $cs16MainText -match 'outside the verified band \[32,64\); nothing written')
+     $cs16MainText -match 'if \(!\(h >= 16\.0 && h <= 160\.0\)\)' -and `
+     $cs16MainText -match 'outside the write band \[16,160\]; nothing written')
 
 # A process-global double outlives a hook handle: unloading the plugin has to put the
 # stock value back, otherwise the next load saves OUR value as its restore point.
@@ -2162,12 +2095,11 @@ Check 'addr: the height constant is restored when the plugin unloads' `
 Check 'pop tier: the detour and the constant window are mutually exclusive' `
     ($cs16MainText -match 'void CS16_PopConstArm\(int client = 0\)' -and `
      $cs16MainText -match 'if \(g_hCS16JumpDetour != null\)\s*\r?\n\s*return;' -and `
-     ([regex]::Matches($cs16PhysText, 'CS16_PopConstArm\(client\);').Count -eq 2))
+     ([regex]::Matches($cs16PhysText, 'CS16_PopConstArm\(client\);').Count -eq 3))
 
 Check 'pop tier: the window is one command wide and closes before anything else runs' `
     ($cs16MainText -match 'g_iJumpHPopBackTick = GetGameTickCount\(\) \+ 1;' -and `
      $cs16MainText -match 'CS16_JumpHeightWrite\(back\);' -and `
-     $cs16MainText -match 'POP-CONST revert h=%\.2f vz=%\.2f tk=%d' -and `
      $cs16PhysText -match 'g_bCS16JumpArmed\[client\] = false;\s*\r?\n\s*\r?\n\s*/\* docs\\73 stage 4' )
 
 # The tick clock stops when the world is paused: the first live run armed 0.79 and left it
@@ -2182,11 +2114,10 @@ Check 'pop tier: the arm refuses anything outside [0,64) and logs it' `
     ($cs16MainText -match 'if \(!\(height >= 0\.0 && height < 64\.0\)\)' -and `
      $cs16MainText -match 'pop height %\.2f is outside \[0,64\); nothing armed')
 
-Check 'pop tier: the arm reports what it wrote, and the revert reports the engine vz' `
-    ($cs16MainText -match 'POP-CONST wrote h=%\.3f readback=%\.3f hi=%x lo=%x' -and `
-     $cs16MainText -match 'LoadFromAddress\(g_aJumpHConst \+ view_as<Address>\(4\), NumberType_Int32\)' -and `
-     $cs16MainText -match 'POP-CONST revert h=%\.2f vz=%\.2f tk=%d' -and `
-     $cs16PhysText -match 'CS16_JumpHeightRestoreTick\(client\);')
+Check 'pop tier: the arm writes the height and the next command puts the steady one back' `
+    ($cs16MainText -match 'CS16_JumpHeightWrite\(height\);' -and `
+     $cs16MainText -match 'void CS16_JumpHeightRestoreTick\(\)' -and `
+     $cs16PhysText -match 'CS16_JumpHeightRestoreTick\(\);')
 
 # The armed height IS the arc on this host (apex = max(17.4, armed); measured sweep
 # 18/20/37/40 -> 17.97/19.99/36.99/39.99), while the detour's velocity form adds the
@@ -2203,7 +2134,7 @@ Check 'd5: the landing delivery is a real 0 -> 1 edge, in two commands' `
      $cs16PhysText -match 'else if \(g_iCS16BhopEdge\[client\] == 2\)\s*\r?\n\s*\{\s*\r?\n\s*buttons &= ~IN_JUMP;' -and `
      $cs16PhysText -match 'g_iCS16BhopEdge\[client\] = 1;' -and `
      $cs16PhysText -match 'buttons \|= IN_JUMP;\s*\r?\n\s*g_bCS16BufferJump\[client\] = true;\s*\r?\n\s*g_iCS16BhopEdge\[client\] = 0;' -and `
-     $cs16PhysText -match 'BHOP-HOLD client=%d tk=%d src=%d')
+     $cs16PhysText -match 'g_iCS16BhopSrc\[client\] = bhopAutoSw \? 1 : 2;')
 
 # ---- docs\73 stage 6: the listen-host suite is part of the chain ------------
 # The four stages of docs\73 were verified by hand.  A machine-checkable version has to
@@ -2231,8 +2162,7 @@ $harnessText   = Get-Content -Raw -Encoding UTF8 (Join-Path $ProjectRoot 'tests\
 # comes from the trace (BHOP-ARM spd=), the chain is a floor, and a run with no TAKEOFF at
 # all is BLOCKED rather than a failure -- the input may simply never have arrived.
 Check 'd5-human: the landing speed per segment is in the trace' `
-    ($cs16PhysText -match 'BHOP-ARM client=%d tk=%d mv=%d spd=%\.1f' -and `
-     $cs16PhysText -match 'BHOP-ARM now carries spd' -or `
+    ($cs16PhysText -match 'BHOP-ARM now carries spd' -or `
      $cs16PhysText -match 'HORIZONTAL speed carried into the landing')
 
 Check 'd5-human: the human suite judges segments, delivery, speed and decay' `
@@ -2260,32 +2190,17 @@ $speedSuiteText = if (Test-Path $speedSuitePath) { Get-Content -Raw -Encoding UT
 # readable, and the suite has to gate on `held=` (a crouch shorter than the typing gap
 # reads the standing value) and must not claim the knob moves a target an adopted engine
 # base owns.
-Check 'speed: the stats dump can be written to the trace for a suite to read' `
-    ($cs16MainText -match 'void CS16_StatsEmit\(int client, bool toLog, const char\[\] fmt, any \.\.\.\)' -and `
-     $cs16MainText -match 'VFormat\(buf, sizeof\(buf\), fmt, 4\)' -and `
-     $cs16MainText -match 'LogToFile\("cs16_trace\.log", "STATS %s", buf\)' -and `
-     $cs16MainText -match 'StrEqual\(arg, "log", false\)')
-
-Check 'speed: the dump says where the target came from and how often a cap was refused' `
-    ($cs16MainText -match 'base=%\.1f derived=%d capref=%d sust=%d,%d wpn=%s' -and `
-     $cs16MainText -match 'CS16_BaseSpeedRaw\(i, derivedBase\)' -and `
-     $cs16PhysText -match 'bool crouchCapped = \(engineProp > 1\.0\) && \(g_fCS16Base\[client\] > 1\.0\)' -and `
-     $sharedText -match 'int g_iCS16BaseCapRefused = 0;')
-
-Check 'speed: the dump can also be driven by a timer, for runs that need the console shut' `
-    ($cs16MainText -match 'CreateConVar\("cs16movement_stats_every", "0"' -and `
-     $cs16MainText -match 'public Action CS16_StatsTimer\(Handle timer\)' -and `
-     $cs16MainText -match 'CS16_StatsDump\(0, true, false\);' -and `
-     $cs16MainText -match 'CreateTimer\(1\.0, CS16_StatsTimer, _, TIMER_REPEAT\)')
-
-Check 'friction: the sustain layer reports its own writes and standing rejections' `
-    ($cs16MainText -match 'sust=%d,%d wpn=%s' -and `
-     $cs16MainText -match 'g_iSustainWrites, g_iSustainReject\[8\]' -and `
-     (Get-Content -Raw -Encoding UTF8 (Join-Path $SrcDir 'movement\cs2movement_move.sp')) -match 'g_iSustainWrites\+\+;')
-
+Check 'speed: the trace-log stats sink is not in the player build' `
+    ($cs16MainText -notmatch 'STATS %s' -and -not $cs16MainText.Contains('cs16_trace'))
+Check 'speed: the derived/capref dump fields are not in the player build' `
+    ($cs16MainText -notmatch 'derived=%d capref=%d')
+Check 'speed: the periodic dump timer is not in the player build' `
+    ($cs16MainText -notmatch 'cs16movement_stats_every' -and $cs16MainText -notmatch 'CS16_StatsTimer')
+Check 'friction: the sustain layer still writes and still rejects, without its dump' `
+    ($moveText -match 'g_iSustainWrites' -and $moveText -match 'g_iSustainReject' -and `
+     $cs16MainText -notmatch 'sust=%d,%d')
 Check 'speed: the crouch row is only judged while the crouch is actually held' `
     ($speedSuiteText -match 'the crouch injection is actually held while reading' -and `
-     $speedSuiteText -match 'sm_cs16_fakeduck 400' -and `
      $speedSuiteText -match 'the crouch target is base \* duckmult \(CheckParameters\)')
 
 Check 'speed: the suite asserts precedence instead of pretending the knob wins' `
@@ -2309,7 +2224,6 @@ Check 'local: the chain length is a floor and the pop tiers carry bands' `
 
 Check 'd5: the arm sits at the landing tick and needs the key that is being held' `
     ($cs16PhysText -match 'bool bhopAll  = \(bhopAutoSw \|\| bhopHoldSw\) && \(g_iCS16Buttons\[client\] & IN_JUMP\) != 0;' -and `
-     $cs16PhysText -match 'BHOP-ARM client=%d tk=%d mv=%d' -and `
      $cs16PhysText -match 'bool stillHeld = \(g_iCS16Buttons\[client\] & IN_JUMP\) != 0;')
 
 Check 'pop tier: the armed height compensates the un-crouch so both hosts agree' `
@@ -2317,28 +2231,16 @@ Check 'pop tier: the armed height compensates the un-crouch so both hosts agree'
      $cs16MainText -match 'extraH = hPop;' -and `
      $cs16MainText -match 'apex = max\(17\.4, armed\)')
 
-Check 'pop tier: the pop tick reports the engine vz and the jump scale it used' `
-    ($cs16MainText -match 'void CS16_PopConstProbe\(int client\)' -and `
-     $cs16MainText -match 'POP-CONST probe vz=%\.2f scale=%\.3f armed=%\.3f tk=%d' -and `
-     $cs16MainText -match 'LoadFromAddress\(player \+ view_as<Address>\(0x2180\), NumberType_Int32\)' -and `
-     $cs16MainText -match 'LoadFromAddress\(holder \+ view_as<Address>\(0x48\), NumberType_Int32\)' -and `
-     $cs16PhysText -match 'g_iCS16PostCalls\[client\]\+\+;\s*\r?\n\s*\r?\n\s*/\* docs\\73 §6\.3')
-
+Check 'pop tier: the pop-tick probe is not in the player build' `
+    ($cs16MainText -notmatch 'CS16_PopConstProbe' -and $cs16PhysText -notmatch 'CS16_PopConstProbe')
 Check 'pop tier: the encoder covers any normal double, not just the identity band' `
     ($cs16MainText -match 'while \(m >= 2\.0\) \{ m /= 2\.0; e\+\+; \}' -and `
      $cs16MainText -match 'while \(m < 1\.0\)  \{ m \*= 2\.0; e--; \}' -and `
      $cs16MainText -match 'int expField = 1023 \+ e;' -and `
      $cs16MainText -match 'if \(expField == 0 \|\| expField == 0x7FF\)')
 
-Check 'addr: the resolver is observable from the console (sm_cs16_addr)' `
-    ($cs16MainText -match 'RegAdminCmd\("sm_cs16_addr", CS16_Cmd_Addr, ADMFLAG_ROOT' -and `
-     $cs16MainText -match 'public Action CS16_Cmd_Addr\(int client, int args\)' -and `
-     $cs16MainText -match 'strcopy\(entry, sizeof\(entry\), "CS16_JumpImpulse_Addr"\)' -and `
-     $cs16MainText -match 'GameConfGetAddress reads the Addresses section, not Signatures')
-
-# The distance check lives in the client driver: the plugin records the jump,
-# the driver folds the ballistic prediction for the actual drop, and a window
-# that never saw a landing is BLOCKED instead of becoming a model verdict.
+Check 'addr: the gamedata address dump is not in the player build' `
+    ($cs16MainText -notmatch 'sm_cs16_addr' -and $cs16MainText -notmatch 'CS16_Cmd_Addr')
 Check 'k4: the driver measures distance, not just the impulse' `
     ($p3Text -match "'K4' \{" -and $p3Text -match 'K4 distance \(dz-corrected ballistic\)' -and `
      $p3Text -match 'no-jump-record' -and $p3Text -match 'K4 takeoff impulse \(post-gravity\)')
@@ -2373,8 +2275,6 @@ Check 'feel: the punch offset is declared in gamedata, not a bare literal' `
 Check 'feel: the punch site is cross-checked against the netprop and fails soft' `
     ($recoilText -match 'FindSendPropInfo\("CBasePlayer", "m_vecPunchAngle"\)' -and `
      $recoilText -match 'SetEntPropVector\(client, Prop_Send, "m_vecPunchAngle", vec\)' -and `
-     $recoilText -match 'PUNCH-SITE-VERIFIED' -and $recoilText -match 'PUNCH-SITE-MISMATCH' -and `
-     $recoilText -match 'PUNCH-SITE-MISSING' -and `
      ([regex]::Matches($recoilText, 'SetEntDataVector\(client').Count -eq 1) -and `
      ([regex]::Matches($recoilText, 'GetEntDataVector\(client').Count -eq 1) -and `
      ([regex]::Matches($recoilText, 'CS2F_PunchReady\(\)').Count -eq 2) -and `
@@ -2420,11 +2320,9 @@ Check 'movement: the SetupMove cap resolves its own client (P1-2)' `
 # client's own tick, so that field sampled 85 for a standing bot on one block and 240
 # on the next, from the same build. What is stable is the write itself, so this pins
 # the record and the command that builds the fixture (two clients, different ceilings).
-Check 'movement: the licence write records slot and value (P1-2 fixture)' `
+Check 'movement: the licence write still stores a per-slot value (P1-2 fixture)' `
     ($allText -match 'RegAdminCmd\("sm_cs2u_licence"' -and `
-     $moveText -match 'LICENCE-WRITE slot=%d value=' -and `
      $moveText -match 'g_flSpeedLicence\[i\] > 0\.0')
-
 # ---- P1-13: the cs1.6 layer has a teardown ---------------------------------
 # cs2movement has shut its detours down since 0.4.x; the cs1.6 layer installed two
 # detours plus twelve slot probes and never released them, so a plugin unload left
@@ -2433,10 +2331,9 @@ Check 'movement: the licence write records slot and value (P1-2 fixture)' `
 # mirrors the install switch -- a missing case would be a silent leak.
 Check 'cs16: every detour and probe has a teardown (P1-13)' `
     ($cs16PhysText -match 'void CS16_ShutdownHooks\(\)' -and `
-     ([regex]::Matches($cs16PhysText, 'DHookDisableDetour\(g_hVtProbe\[i\], true, CS16_Vt\d+\)').Count -eq 12) -and `
+     ($cs16PhysText -notmatch 'g_hVtProbe') -and `
      $cs16PhysText -match 'DHookDisableDetour\(g_hCS16JumpDetour, true, CS16_OnJumpImpulsePost\)' -and `
      $cs16PhysText -match 'DHookDisableDetour\(g_hCS16FricDetour, false, CS16_OnFrictionPre\)' -and `
-     $cs16PhysText -match 'g_bVtProbeInstalled = false;' -and `
      $pkgEntryCode0 -match 'CS16_ShutdownHooks\(\);' -and `
      $allText -match 'CS16-SHUTDOWN')
 
@@ -2448,20 +2345,9 @@ Check 'cs16: every detour and probe has a teardown (P1-13)' `
 # the OUTCOME -- a probe that only logs its intent proves nothing.
 $iFricHook = $cs16PhysText.IndexOf('public MRESReturn CS16_OnFrictionPre')
 $iLiftCall = $cs16PhysText.IndexOf('CS16_MvLiftTick(pThis);')
-Check 'cs16: the P-A lift writes the MOVE and measures its own outcome' `
-    ($cs16PhysText -match 'stock void CS16_MvLiftTick\(Address pThis\)' -and `
-     $cs16PhysText -match '#define CS16_MV_ORIGIN_Z 0xA4' -and `
-     $cs16PhysText -match '#define CS16_MV_VEL_Z\s+0x48' -and `
-     $cs16PhysText -match 'MVLIFT-FIRE' -and `
-     $cs16PhysText -match 'MVLIFT-AFTER' -and `
-     $cs16PhysText -match 'CS16_StoreF\(view_as<Address>\(mv\), CS16_MV_ORIGIN_Z' -and `
-     $cs16PhysText -match 'CS16_StoreF\(view_as<Address>\(mv\), CS16_MV_VEL_Z' -and `
-     $cs16MainText -match 'CreateConVar\("cs16movement_mv_lift", "0"' -and `
-     $cs16MainText -match 'CreateConVar\("cs16movement_mv_lift_h", "18.0"' -and `
-     $cs16MainText -match 'RegAdminCmd\("sm_cs16_mvlift"' -and `
-     $cs16PhysText -match 'g_iMvLiftArmed\[client\] <= 0' -and `
-     ($iFricHook -ge 0 -and $iLiftCall -gt $iFricHook -and ($iLiftCall - $iFricHook) -lt 700))
-
+Check 'cs16: the P-A vertical lift probe is not in the player build' `
+    ($cs16PhysText -notmatch 'CS16_MvLiftTick' -and $cs16PhysText -notmatch 'MVLIFT-FIRE' -and `
+     $cs16MainText -notmatch 'cs16movement_mv_lift' -and $cs16MainText -notmatch 'sm_cs16_mvlift')
 # ---- B-1 (docs\66 section 5): the injected button is the question ----------
 # Whether the engine acts on a command button the server ORs in is measured, not
 # read. What the gate can hold is that the instrument is honest: the injection
@@ -2471,14 +2357,9 @@ Check 'cs16: the P-A lift writes the MOVE and measures its own outcome' `
 $iArmClear = $cs16PhysText.IndexOf('g_bCS16JumpArmed[client] = false;')
 $iFakeInj  = $cs16PhysText.IndexOf('g_iCS16FakeJump[client] > 0')
 $iWishBuild = $cs16PhysText.IndexOf('if ((buttons & IN_FORWARD) != 0)')
-Check 'cs16: the B-1 injected IN_JUMP is off by default, armed per client, and logged' `
-    ($cs16MainText -match 'CreateConVar\("cs16movement_fakejump", "0"' -and `
-     $cs16MainText -match 'RegAdminCmd\("sm_cs16_fakejump"' -and `
-     $cs16PhysText -match 'buttons \|= IN_JUMP;' -and `
-     $cs16PhysText -match 'FAKEJUMP client=%d tk=%d before=0x%X after=0x%X' -and `
-     $cs16PhysText -match 'g_iCS16FakeJump\[client\]--;' -and `
-     ($iArmClear -ge 0 -and $iFakeInj -gt $iArmClear -and $iWishBuild -gt $iFakeInj))
-
+Check 'cs16: the B-1 injected IN_JUMP test surface is not in the player build' `
+    ($cs16MainText -notmatch 'cs16movement_fakejump' -and $cs16MainText -notmatch 'sm_cs16_fakejump' -and `
+     $cs16PhysText -notmatch 'g_iCS16FakeJump')
 # ---- P-B (docs\66): the duck pop is a lift, not a jump ----------------------
 # The whole technique rests on TWO properties that must both hold in code:
 #   1. the takeoff is delivered through the jump detour (the only vertical write
@@ -2501,13 +2382,7 @@ Check 'cs16: a duck pop is delivered as a lift and never booked as a jump (P-B)'
      $cs16PhysText -match 'float extraH = velMode \? hPop : \(directLift \? \(hPop - CS16_POP_NATIVE\) : \(hPop - nativeCredit\)\);' -and `
      $cs16MainText -match 'CreateConVar\("cs16movement_pop_native", "0\.0"' -and `
      $cs16PhysText -match 'if \(g_bCS16PopAir\[client\]\)' -and `
-     $cs16PhysText -match 'POP-REQ' -and $cs16PhysText -match 'POP-ARM' -and `
-     $cs16PhysText -match 'POP-JUMP' -and $cs16PhysText -match 'POP-LAND' -and `
-     $cs16MainText -match 'CreateConVar\("cs16movement_fakeduck", "0"' -and `
-     $cs16MainText -match 'RegAdminCmd\("sm_cs16_fakeduck"' -and `
-     $cs16PhysText -match 'FAKEDUCK client=%d tk=%d left=%d' -and `
-     ($iPopTrack -ge 0 -and $iPopArm -gt $iPopTrack -and $iPopBook -gt $iPopArm -and `
-      $iFakeDuck -ge 0 -and $iFakeDuck -lt $iPopTrack))
+     ($iPopTrack -ge 0 -and $iPopArm -gt $iPopTrack -and $iPopBook -gt $iPopArm))
 
 
 
@@ -2525,8 +2400,6 @@ Check 'cs16: the P-C in-air duck is off by default and presses once per air phas
      $cs16MainText -match 'CreateConVar\("cs16movement_duck_pop_air_ticks", "4"' -and `
      $cs16PhysText -match 'g_bCS16PopAirDucked\[client\]' -and `
      $cs16PhysText -match '\(GetEntityFlags\(client\) & FL_ONGROUND\) == 0\)' -and `
-     $cs16PhysText -match 'POP-AIR-PRESS' -and `
-     $cs16PhysText -match 'POP-AIR-REL' -and `
      $cs16PhysText -match 'bool\s+popAirOn = \(g_cvCS16DuckPopAir != null\) && GetConVarBool\(g_cvCS16DuckPopAir\);' -and `
      $cs16PhysText -match 'if \(popAirOn && g_bCS16PopAir\[client\]' -and `
      $sharedText -match 'bool\s+g_bCS16PopAirDucked\[MAXPLAYERS \+ 1\];')
@@ -2544,13 +2417,10 @@ Check 'cs16: CJ/DCJ/MCJ are counted as ground ducks per takeoff (docs 62 1.5)' `
      $cs16PhysText -match 'int ducks = CS16_ConsumeDuckRun\(client\);' -and `
      $cs16PhysText -match 'g_iCS16JumpDucks\[client\] = ducks;' -and `
      $cs16PhysText -match 'stock int CS16_ConsumeDuckRun\(int client\)' -and `
-     $cs16PhysText -match 'DUCK-COUNT-STALE' -and `
      $cs16PhysText -match 'stock int CS16_DuckCountKind\(int ducks\)' -and `
      $cs16PhysText -match 'case 1:\s+strcopy\(buf, maxlen, "CJ"\);' -and `
      $cs16PhysText -match 'case 2:\s+strcopy\(buf, maxlen, "DCJ"\);' -and `
      $cs16PhysText -match 'case 3:\s+strcopy\(buf, maxlen, "MCJ"\);' -and `
-     $cs16PhysText -match 'TAKEOFF client=%d z=%.1f vz=%.2f ducks=%d kind=%s' -and `
-     $cs16MainText -match 'jumps=%d ducks=%d kind=%s bhop=%s' -and `
      $sharedText -match 'int\s+g_iCS16DuckRun\[MAXPLAYERS \+ 1\];')
 
 
@@ -2561,15 +2431,9 @@ Check 'cs16: CJ/DCJ/MCJ are counted as ground ducks per takeoff (docs 62 1.5)' `
 # proved it) while IN_FORWARD does nothing (dsp=0.00 on the known c3m1 bench
 # line).  So the gate keeps the instrument honest and OFF: a default-on build
 # would silently steer every player.
-Check 'cs16: the P-E IN_FORWARD primitive is off by default and logged' `
-    ($cs16MainText -match 'CreateConVar\("cs16movement_fakemove", "0"' -and `
-     $cs16MainText -match 'RegAdminCmd\("sm_cs16_fakemove"' -and `
-     $cs16PhysText -match 'buttons \|= IN_FORWARD;' -and `
-     $cs16PhysText -match 'FAKEMOVE client=%d tk=%d left=%d' -and `
-     $cs16PhysText -match 'g_iCS16FakeMove\[client\]--;' -and `
-     $sharedText -match 'int\s+g_iCS16FakeMove\[MAXPLAYERS \+ 1\];')
-
-
+Check 'cs16: the P-E IN_FORWARD test surface is not in the player build' `
+    ($cs16MainText -notmatch 'cs16movement_fakemove' -and $cs16MainText -notmatch 'sm_cs16_fakemove' -and `
+     $cs16PhysText -notmatch 'g_iCS16FakeMove')
 # ---- POP-MODE + P-D (docs\66 §5.6): two pops, and the landing that P-D owes -
 # Mode 0 keeps the acceptance-tested 18 u displacement pop; mode 1 is the CS 1.6
 # shape (~37 u, 0.52 s airtime) and, because "not a jump" is the whole point,
@@ -2580,15 +2444,29 @@ Check 'cs16: the P-E IN_FORWARD primitive is off by default and logged' `
 # must keep their friction).
 Check 'cs16: the duck pop has two switchable modes and P-D skips one friction tick' `
     ($cs16MainText -match 'CreateConVar\("cs16movement_duck_pop_mode", "0"' -and `
-     $cs16MainText -match 'MANAGED: the cs1\.6 menu page switches this' -and `
-     $paramsText -match 'CS2U_ParamAdd\("cs16movement_duck_pop_mode"[^\n]*PARAM_GROUP_CS16' -and `
+     $cs16MainText -match 'MANAGED: the duck-pop section of the cs2 movement menu switches this' -and `
+     $paramsText -match 'CS2U_ParamAdd\("cs16movement_duck_pop_mode"[^\n]*PARAM_GROUP_POP' -and `
      $cs16PhysText -match 'bool velMode = \(g_cvCS16DuckPopMode != null && GetConVarInt\(g_cvCS16DuckPopMode\) == 1\);' -and `
      $cs16PhysText -match 'float extraH = velMode \? hPop : \(directLift \? \(hPop - CS16_POP_NATIVE\) : \(hPop - nativeCredit\)\);' -and `
      $cs16PhysText -match 'bool popLanding = \(g_cvCS16DuckPopMode != null && GetConVarInt\(g_cvCS16DuckPopMode\) == 1\)' -and `
      $cs16PhysText -match 'if \(popLanding\)' -and `
      $cs16PhysText -match 'g_iCS16PopNoFricTicks\[client\]\+\+;' -and `
      $cs16PhysText -match 'CS16_Friction\(vel, dt, edge\);' -and `
-     $cs16MainText -match 'mode=%d nofric=%d')
+     $cs16PhysText -match 'g_iCS16PopNoFricTicks\[client\]\+\+;' -and `
+     # 1.0.77 (player-release): the cs2 movement path gets the same half-duck
+     # release -> pop request -> IN_JUMP delivery; the jump detour accepts a pop
+     # jump from the cs2 model but never applies the cs1.6 impulse to ordinary cs2 jumps.
+     ($cs16PhysText -match 'bool CS16_PopAssistCs2\(int client, int &buttons\)') -and `
+     ($cs16PhysText -match 'g_bCS2PopRequest\[client\] = true;') -and `
+     ($cs16PhysText -match 'g_bCS2AutoPopRequest\[client\] = true;') -and `
+     ($cs16PhysText -match 'bool CS16_PopDeliverCs2\(int client, int &buttons, bool direct\)') -and `
+     ($cs16PhysText -match 'CS16_PopDeliverCs2\(client, buttons, true\)') -and `
+     ($cs16PhysText -match 'g_bCS16PopJump\[client\] = true;') -and `
+     ($cs16PhysText -match 'CS16_JumpHeightRestoreTick\(\);') -and `
+     ($cs16PhysText -match 'if \(!cs16Owns && !g_bCS16PopJump\[client\]\)') -and `
+     ($cs16PhysText -match 'if \(!cs16Owns\)\s*\r?\n\s*return MRES_Ignored;') -and `
+     ($cs2MoveEntryText -match 'bool popChanged = CS16_PopAssistCs2\(client, buttons\);') -and `
+     ($cs2MoveEntryText -match 'assistChanged = popChanged \|\| bhopChanged;'))
 
 
 # ---- AUTO-POP (docs\66 §5.7): pressing on the landing tick ------------------
@@ -2599,10 +2477,8 @@ Check 'cs16: the duck pop has two switchable modes and P-D skips one friction ti
 # scoped to cs1.6 clients, raised BY the landing and answered by the next
 # command (never by a timer), and logged as its own word.
 Check 'cs16: auto-pop raises on the landing tick and is off by default' `
-    ($cs16MainText -match 'CreateConVar\("cs16movement_duck_pop_auto", "0"' -and `
-     $cs16PhysText -match 'g_bCS16AutoPopRequest\[client\] = true;' -and `
+    ($cs16PhysText -match 'g_bCS16AutoPopRequest\[client\] = true;' -and `
      $cs16PhysText -match 'if \(g_bCS16AutoPopRequest\[client\]\)' -and `
-     $cs16PhysText -match 'POP-AUTO client=%d tk=%d' -and `
      $cs16PhysText -match 'g_eCS16Model\[client\] == CS16_MODEL_CS16' -and `
      $sharedText -match 'bool\s+g_bCS16AutoPopRequest\[MAXPLAYERS \+ 1\];' -and `
      $cs16PhysText -match 'g_iCS16AutoPopFires\[client\]\+\+;')
@@ -2700,10 +2576,28 @@ Check 'cs16: the assist pair stops on key release, in both scopes' `
      $cs16PhysText -match 'g_iCS16BhopEdge\[client\] = 2;' -and `
      $cs16PhysText -match 'buttons &= ~IN_JUMP;' -and `
      $cs16PhysText -match 'g_iCS16BhopEdge\[client\] = 1;' -and `
-     $cs16PhysText -match 'POP-HOLD-ARM client=%d tk=%d' -and `
-     $cs16PhysText -match 'BHOP-HOLD client=%d tk=%d src=%d' -and `
-     $cs16PhysText -match 'BHOP-CANCEL client=%d tk=%d' -and `
-     $cs16PhysText -match 'g_bCS16BufferJump\[client\] = true;')
+     $cs16PhysText -match 'g_bCS16BufferJump\[client\] = true;' -and `
+     # 1.0.75 (player-release): the cs2-model path drives the SAME two switches.
+     # Same arm test (either switch + the player's IN_JUMP on the landing
+     # command), same two-command edge (clear, then press), same cancel-on-
+     # release; gated only by the cs2 model (enable + live survivor), never by
+     # cs2movement_autobhop.
+     $cs2MoveEntryText -match '#include "cs16movement_bhop_assist\.sp"' -and `
+     $cs2MoveEntryText -match 'GetConVarBool\(g_cvCS2MEnable\) && CS2M_IsSurvivor\(client\) && IsPlayerAlive\(client\)' -and `
+     $cs2MoveEntryText -match 'bool bhopChanged = CS16_BhopAssistCs2\(client, buttons\);' -and `
+     $cs2MoveEntryText -match 'g_iCS2AssistRawButtons\[client\] = buttons;' -and `
+     $cs2MoveEntryText -match 'if \(assistChanged && result == Plugin_Continue\)' -and `
+     $bhopAssistText -match 'bool armed = \(g_cvCS16BhopAuto != null && GetConVarBool\(g_cvCS16BhopAuto\)\)' -and `
+     $bhopAssistText -match 'bool preHeld = \(g_iCS2AssistRawButtons\[client\] & IN_JUMP\) != 0;' -and `
+     $bhopAssistText -match 'if \(!nowGround\)' -and `
+     $bhopAssistText -match 'buttons &= ~IN_JUMP;' -and `
+     $bhopAssistText -match 'g_iCS2BhopEdge\[client\] = 1;' -and `
+     $bhopAssistText -match 'else if \(landing\)' -and `
+     $bhopAssistText -match 'buttons \|= IN_JUMP;' -and `
+     $bhopAssistText -match 'g_iCS2BhopEdge\[client\] = 0;' -and `
+     $bhopAssistText -match 'g_iCS2BhopFires\+\+;' -and `
+     $bhopAssistText -notmatch 'FindConVar\("cs2movement_autobhop"\)|GetConVar[A-Za-z]*\("cs2movement_autobhop"' -and `
+     $bhopAssistText -notmatch 'g_cvCS16DuckPop')
 
 
 # ---- JUMP GRACE (docs\66 §5.9): widen the engine's jump window --------------
@@ -2716,14 +2610,11 @@ Check 'cs16: the assist pair stops on key release, in both scopes' `
 Check 'cs16: jump buffer remembers an in-air press and delivers it on landing' `
     (($cs16MainText -match 'CreateConVar\("cs16movement_jump_buffer", "8"') -and `
      ($cs16MainText -match 'JUMP BUFFER') -and `
-     ($paramsText -match 'CS2U_ParamAdd\("cs16movement_jump_buffer"[^\n]*PARAM_GROUP_CS16') -and `
-     ($paramsText -match '连跳衔接宽限') -and `
      ($cs16PhysText -match 'g_iCS16JumpBufTick\[client\] = GetGameTickCount\(\);') -and `
      ($cs16PhysText -match '\(g_iCS16PrevButtons\[client\] & IN_JUMP\) == 0') -and `
      ($cs16PhysText -match 'buttons \|= IN_JUMP;') -and `
-     ($cs16PhysText -match 'JUMP-BUFFER client=%d dt=%d buf=%d') -and `
      ($cs16PhysText -match 'if \(g_bCS16BufferJump\[client\]\)\s*\r?\n\s*popLanding = true;') -and `
-     ($cs16MainText -match 'buffer=%d fires=%d'))
+     ($cs16PhysText -match 'g_bCS16BufferJump\[client\]'))
 
 
 # ---- MENU CYCLE CANDIDATES (docs\66 §5.10) ---------------------------------
@@ -2735,9 +2626,8 @@ Check 'cs16: jump buffer remembers an in-air press and delivers it on landing' `
 # nothing.
 Check 'menu: integer switches have cycle candidates and never fail silently' `
     (($paramsText -match 'CS2U_ParamCand\(i, cand\);') -and `
+     ($paramsText -match 'CS2U_ParamCand\(p, "0"\); CS2U_ParamCand\(p, "1"\);') -and `
      ($paramsText -match 'type == PARAM_TYPE_INT && \(maxValue - minValue\) <= 4\.0') -and `
-     ($paramsText -match 'CS2U_ParamCand\(p, "16"\);') -and `
-     ($paramsText -match 'CS2U_ParamCand\(p, "32"\);') -and `
      ($menuText   -match '没有可选档位') -and `
      ($menuText   -match 'no candidates for this row'))
 

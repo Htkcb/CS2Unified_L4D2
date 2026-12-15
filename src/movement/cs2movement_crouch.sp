@@ -243,18 +243,6 @@ stock void CS2M_CrouchApplyState(int client, int buttons)
             g_bCrouchWroteView[client] = CS2M_CrouchSetVectorProp(client, "m_vecViewOffset", view);
         }
     }
-
-    int actualTime = 0;
-    int actualDucking = 0;
-    int actualDucked = 0;
-    CS2M_CrouchGetIntProp(client, "m_nDuckTimeMsecs", actualTime);
-    CS2M_CrouchGetIntProp(client, "m_bDucking", actualDucking);
-    CS2M_CrouchGetIntProp(client, "m_bDucked", actualDucked);
-
-    if (CS2M_CvBool("cs2movement_debug"))
-        PrintToServer("[CS2Movement] CROUCH-WRITE client=%d amount=%.3f msecs=%d actual_time=%d actual_ducking=%d actual_ducked=%d wrote=%d view=%d",
-                      client, g_fDuckAmount[client], msecs, actualTime, actualDucking, actualDucked,
-                      wrote ? 1 : 0, g_bCrouchWroteView[client] ? 1 : 0);
 }
 
 stock float CS2M_CrouchDuckAmount(int duckTimeMsecs)
@@ -323,12 +311,6 @@ stock void CS2M_CrouchOnPlayerRunCmd(int client, int &buttons, bool &changed)
             buttons &= ~IN_DUCK;
             changed = true;
             g_iDuckBlocked[client]++;
-
-            if (CS2M_CvBool("cs2movement_debug"))
-            {
-                PrintToServer("[CS2Movement] DUCK-BLOCK client=%d dt=%.4f interval=%.4f count=%d",
-                              client, now - g_fLastDuckPress[client], interval, g_iDuckBlocked[client]);
-            }
         }
         else
         {

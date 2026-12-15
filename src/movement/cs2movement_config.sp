@@ -58,7 +58,6 @@ stock void CS2M_ConfigValidateInt(const char[] name, int minValue, int maxValue)
 stock void CS2M_ConfigValidateAll()
 {
     CS2M_ConfigValidateInt("cs2movement_enable", 0, 1);
-    CS2M_ConfigValidateInt("cs2movement_debug", 0, 1);
     CS2M_ConfigValidateInt("cs2movement_mode", 0, 3);
     CS2M_ConfigValidateInt("cs2movement_apply_global", 0, 1);
 
@@ -131,12 +130,6 @@ stock void CS2M_ConfigValidateAll()
     CS2M_ConfigValidateInt("cs2movement_water_air_lock", 0, 1);
 
     PrintToServer("[CS2Movement] CONFIG-VALIDATE done");
-}
-
-stock bool CS2M_ConfigFileExists()
-{    /* SourceMod runs with the game directory as its working directory; the
-       generated config lives at left4dead2/cfg/sourcemod/cs2movement.cfg. */
-    return FileExists("cfg/sourcemod/cs2movement.cfg");
 }
 
 /* L4D2 teams: 1 = observer, 2 = survivor, 3 = infected.

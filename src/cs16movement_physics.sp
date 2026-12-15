@@ -1,4 +1,4 @@
-/**
+﻿/**
  * cs16movement_physics.sp -- GoldSrc movement maths (docs/13 P1-P7, P13, P15).
  *
  * ADR-4: no new DHooks detour.  The engine moves the player first; PostThink
@@ -143,11 +143,6 @@ void CS16_PhysicsReset(int client)
     g_iCS16EdgeHits[client] = 0;
     g_iCS16EdgeSolid[client] = 0;
     g_iCS16EdgeNoWish[client] = 0;
-    g_iCS16ForceTicks[client] = 0;
-    g_iCS16ForceTickNum[client] = 0;
-    g_fCS16ForceWish[client][0] = 0.0;
-    g_fCS16ForceWish[client][1] = 0.0;
-    g_fCS16ForceWish[client][2] = 0.0;
     g_bCS16WasAir[client] = false;
     g_fCS16LandDrop[client] = 0.0;
     g_iCS16LandCount[client] = 0;
@@ -171,6 +166,8 @@ void CS16_PhysicsReset(int client)
     g_iCS16BhopEdge[client] = 0;
     g_iCS16BhopSrc[client] = 0;
     g_iCS16BhopHoldFires[client] = 0;
+    /* 1.0.75 (player-release): the cs2-model mirror state follows the body too. */
+    CS16_BhopAssistReset(client);
     g_iCS16AutoPopFires[client] = 0;
     g_fCS16LastPopTime[client] = 0.0;
     g_iCS16JumpDucks[client] = 0;
@@ -207,39 +204,6 @@ void CS16_PhysicsReset(int client)
     g_bCS16VelPosValid[client] = false;
 }
 
-/* Why this module is (or is not) driving a client.  sm_cs16_stats prints it so
- * a measurement round can never read a client that silently took no part:
- * HANDOVER 搂37.11 lost a whole round to a failed model switch that looked
- * exactly like "the physics does nothing". */
-void CS16_TakeoverReason(int client, char[] buf, int maxlen)
-{
-    if (client < 1 || client > MaxClients || !IsClientInGame(client))
-        strcopy(buf, maxlen, "not-in-game");
-    else if (!CS16_ModelAvailable())
-        strcopy(buf, maxlen, "module-off");
-    else if (g_eCS16Model[client] != CS16_MODEL_CS16)
-        strcopy(buf, maxlen, "model-not-cs16");
-    else if (g_iCS16State[client] != CS16_STATE_IDLE)
-    {
-        /* One word per state (docs\31 C-6): "state-not-idle" could not tell a
-         * switch in flight from a client that had already failed safe, and that
-         * is exactly the ambiguity a failed round wastes its time on. */
-        switch (g_iCS16State[client])
-        {
-            case CS16_STATE_REVOKING:  strcopy(buf, maxlen, "state-revoking");
-            case CS16_STATE_VERIFYING: strcopy(buf, maxlen, "state-verifying");
-            case CS16_STATE_APPLYING:  strcopy(buf, maxlen, "state-applying");
-            case CS16_STATE_FAILSAFE:  strcopy(buf, maxlen, "state-failsafe");
-            default:                   strcopy(buf, maxlen, "state-unknown");
-        }
-    }
-    else if (!IsPlayerAlive(client))
-        strcopy(buf, maxlen, "dead");
-    else if (!CS2M_IsSurvivor(client))
-        strcopy(buf, maxlen, "not-survivor");
-    else
-        strcopy(buf, maxlen, "ok");
-}
 
 /* One gate for every write: team, life, model, state.  The team test reuses the
  * movement module's predicate on purpose (docs/12 搂2.2). */
@@ -435,54 +399,8 @@ Action CS16_OnRunCmd(int client, int &buttons, float vel[3], float angles[3])
     /* docs\73 stage 4: if the previous command armed the pop window on the jump-height
      * constant, this is the command that puts the steady height back.  Before every other
      * block on purpose -- an ordinary jump must never run on the pop's height. */
-    CS16_JumpHeightRestoreTick(client);
+    CS16_JumpHeightRestoreTick();
 
-    /* P-E follow-up (docs\66 §5.4.3): press the real movement button.  Unlike
-     * sm_cs16_forcewish -- which writes the model's wish and leaves the engine
-     * with an empty usercmd -- this goes through the same path a keyboard does,
-     * so the engine builds the wish from the player's view angles and can
-     * actually accelerate them.  Measured before/after in FTICK's dsp. */
-    if (g_iCS16FakeMove[client] > 0 && g_cvCS16FakeMove != null && GetConVarBool(g_cvCS16FakeMove))
-    {
-        g_iCS16FakeMove[client]--;
-        buttons |= IN_FORWARD;
-        g_iCS16FakeMoveFires++;
-        if ((g_iCS16FakeMoveFires % 64) == 1)
-            LogToFile("cs16_trace.log", "FAKEMOVE client=%d tk=%d left=%d",
-                      client, GetGameTickCount(), g_iCS16FakeMove[client]);
-    }
-
-    /* P-B test surface (docs\66): press IN_DUCK for N commands, then let go.  It
-     * must be injected BEFORE CS16_TrackDuckIntent runs, otherwise the release
-     * edge it produces is invisible to the very code that classifies it. */
-    if (g_iCS16FakeDuck[client] > 0)
-    {
-        g_iCS16FakeDuck[client]--;
-        buttons |= IN_DUCK;
-        g_iCS16FakeDuckFires++;
-        LogToFile("cs16_trace.log", "FAKEDUCK client=%d tk=%d left=%d",
-                  client, GetGameTickCount(), g_iCS16FakeDuck[client]);
-    }
-
-    /* B-1 (docs\66 §五): inject the button BEFORE anything reads `buttons`, so a
-     * successful injection is indistinguishable -- to every path below -- from a
-     * real press.  That is the whole point: if a jump happens here, the server
-     * can make the player jump; if nothing happens, the engine read its command
-     * before SourceMod's callback, and P-B has to be B-2.
-     *
-     * Logged with the raw bit field before and after, because "did the bit
-     * survive" and "did the engine act on it" are two different questions and
-     * only the second one matters. */
-    if (g_iCS16FakeJump[client] > 0)
-    {
-        g_iCS16FakeJump[client]--;
-        int before = buttons;
-        buttons |= IN_JUMP;
-        g_iCS16FakeJumpFires++;
-        LogToFile("cs16_trace.log", "FAKEJUMP client=%d tk=%d before=0x%X after=0x%X left=%d ground=%d",
-                  client, GetGameTickCount(), before, buttons, g_iCS16FakeJump[client],
-                  ((GetEntityFlags(client) & FL_ONGROUND) != 0) ? 1 : 0);
-    }
 
 
     float yaw = DegToRad(angles[1]);
@@ -547,8 +465,6 @@ Action CS16_OnRunCmd(int client, int &buttons, float vel[3], float angles[3])
             if (g_iCS16PopAirHold[client] == 0)
             {
                 g_iCS16PopAirRels++;
-                LogToFile("cs16_trace.log", "POP-AIR-REL client=%d tk=%d apex_so_far=%.2f",
-                          client, GetGameTickCount(), g_fCS16PopApex[client]);
             }
         }
         else if (!g_bCS16PopAirDucked[client])
@@ -564,8 +480,6 @@ Action CS16_OnRunCmd(int client, int &buttons, float vel[3], float angles[3])
             g_iCS16PopAirHold[client] = hold;
             g_iCS16PopAirFires++;
             buttons |= IN_DUCK;
-            LogToFile("cs16_trace.log", "POP-AIR-PRESS client=%d tk=%d hold=%d apex_so_far=%.2f",
-                      client, GetGameTickCount(), hold, g_fCS16PopApex[client]);
         }
     }
 
@@ -642,16 +556,12 @@ Action CS16_OnRunCmd(int client, int &buttons, float vel[3], float angles[3])
             g_fCS16PopApex[client] = 0.0;
             g_iCS16AutoPopFires[client]++;
             g_iCS16PopFires++;
-            LogToFile("cs16_trace.log", "POP-AUTO client=%d tk=%d src=%d mode=%d direct=%d",
-                      client, GetGameTickCount(), popSrc, popModeNow, g_bCS16PopDirect[client] ? 1 : 0);
         }
         else if (popHold && armed)
         {
             /* The player released the key between the landing and this command.
              * That is the cancel path, and it is logged because "I held duck and
              * nothing happened" must be answerable from the trace. */
-            LogToFile("cs16_trace.log", "POP-HOLD-CANCEL client=%d tk=%d",
-                      client, GetGameTickCount());
         }
     }
 
@@ -678,9 +588,6 @@ Action CS16_OnRunCmd(int client, int &buttons, float vel[3], float angles[3])
             buttons |= IN_JUMP;
             g_bCS16BufferJump[client] = true;
             g_iCS16BufferFires++;
-            if ((g_iCS16BufferFires % 8) == 1)
-                LogToFile("cs16_trace.log", "JUMP-BUFFER client=%d dt=%d buf=%d",
-                          client, GetGameTickCount() - g_iCS16JumpBufTick[client], bufTicks);
             g_iCS16JumpBufTick[client] = 0;
         }
         g_iCS16PrevButtons[client] = buttons;
@@ -695,7 +602,6 @@ Action CS16_OnRunCmd(int client, int &buttons, float vel[3], float angles[3])
      * command wins (g_bCS16PopJump). */
     if (g_iCS16BhopEdge[client] > 0)
     {
-        int bhopSrc = g_iCS16BhopSrc[client];
         /* Armed = a switch is still on.  The KEY is what stops it, checked below, so a
          * release between the landing and the press half cancels the hop instead of
          * adding one more (that was the 全服 trampoline, one tick later). */
@@ -711,8 +617,6 @@ Action CS16_OnRunCmd(int client, int &buttons, float vel[3], float angles[3])
         {
             g_iCS16BhopEdge[client] = 0;
             g_iCS16BhopSrc[client] = 0;
-            LogToFile("cs16_trace.log", "BHOP-CANCEL client=%d tk=%d held=%d",
-                      client, GetGameTickCount(), stillHeld ? 1 : 0);
         }
         else if (g_iCS16BhopEdge[client] == 2)
         {
@@ -729,9 +633,6 @@ Action CS16_OnRunCmd(int client, int &buttons, float vel[3], float angles[3])
             g_iCS16BhopSrc[client] = 0;
             g_iCS16BhopFires++;
             g_iCS16BhopHoldFires[client]++;
-            if ((g_iCS16BhopFires % 8) == 1)
-                LogToFile("cs16_trace.log", "BHOP-HOLD client=%d tk=%d src=%d",
-                          client, GetGameTickCount(), bhopSrc);
             /* Keep the edge bookkeeping honest: without this the buffer block would
              * see a held key as a fresh press next command and arm itself again. */
             g_iCS16PrevButtons[client] = buttons;
@@ -767,9 +668,6 @@ Action CS16_OnRunCmd(int client, int &buttons, float vel[3], float angles[3])
             g_fCS16PopTakeZ[client] = takeOrg[2];
             g_fCS16PopApex[client] = 0.0;
             g_iCS16PopFires++;
-            LogToFile("cs16_trace.log", "POP-ARM client=%d tk=%d h=%.2f",
-                      client, GetGameTickCount(),
-                      (g_cvCS16DuckPopH != null) ? GetConVarFloat(g_cvCS16DuckPopH) : 18.0);
         }
     }
 
@@ -795,45 +693,132 @@ Action CS16_OnRunCmd(int client, int &buttons, float vel[3], float angles[3])
         GetEntPropVector(client, Prop_Data, "m_vecVelocity", jv);
         jv[2] = GetConVarFloat(g_cvCS16JumpSpeed);
         SetEntPropVector(client, Prop_Data, "m_vecVelocity", jv);
-        LogToFile("cs16_trace.log", "RUNCMD-JUMP client=%d wrote=%.2f", client, jv[2]);
 #endif
     }
 
     return Plugin_Continue;
 }
 
-/* Same ray as the tick path, but callable on demand: the heal/hit decision can
- * then be checked without a keyboard.  Returns the distance to the first hit
- * (0 = no hit) and writes the hit position. */
-float CS16_DebugEdgeRay(int client, const float wish[3], float hitPos[3])
+
+/* 1.0.84 (player-release): one delivery for both cs2-model pop paths: the manual
+ * half-duck release edge and the landing-triggered auto-pop (duck_pop_hold /
+ * duck_pop_auto, every mode 0/1/2 with the same direct-jump semantics as the
+ * cs1.6 path in CS16_OnRunCmd).  direct=true marks the held-duck landing jump
+ * (g_bCS16PopDirect) so the listen-host height channel and the detour use the
+ * direct-lift height; direct=false is the release-edge pop. */
+bool CS16_PopDeliverCs2(int client, int &buttons, bool direct)
 {
-    float origin[3];
-    GetClientAbsOrigin(client, origin);
+    if (!CS16_DuckPopOn())
+        return false;
+    if ((GetEntityFlags(client) & FL_ONGROUND) == 0)
+        return false;
+    if (!IsPlayerAlive(client))
+        return false;
 
-    float len = SquareRoot(wish[0] * wish[0] + wish[1] * wish[1]);
-    float nx = (len > 0.001) ? (wish[0] / len) : 0.0;
-    float ny = (len > 0.001) ? (wish[1] / len) : 0.0;
+    int popModeNow = (g_cvCS16DuckPopMode != null) ? GetConVarInt(g_cvCS16DuckPopMode) : 0;
+    buttons |= IN_JUMP;
+    /* The jump detour reads these two flags: JumpArmed proves this is a takeoff,
+     * PopJump selects the pop impulse instead of a normal jump. */
+    g_bCS16JumpArmed[client] = true;
+    g_bCS16PopJump[client] = true;
+    g_bCS16PopDirect[client] = direct ? (popModeNow != 1) : false;
+    CS16_PopConstArm(client);
+    g_bCS16PopAir[client] = true;
+    g_iCS16PopAirDelay[client] = (g_cvCS16DuckPopAir != null && GetConVarBool(g_cvCS16DuckPopAir)) ? 2 : 0;
+    g_iCS16PopAirHold[client] = 0;
+    g_bCS16PopAirDucked[client] = false;
+    float takeOrg[3];
+    GetClientAbsOrigin(client, takeOrg);
+    g_fCS16PopTakeZ[client] = takeOrg[2];
+    g_fCS16PopApex[client] = 0.0;
+    if (direct)
+        g_iCS16AutoPopFires[client]++;
+    g_iCS16PopFires++;
+    return true;
+}
 
-    float ahead[3];
-    float down[3];
-    ahead[0] = origin[0] + nx * 12.0;
-    ahead[1] = origin[1] + ny * 12.0;
-    ahead[2] = origin[2] + 8.0;
-    down[0] = ahead[0];
-    down[1] = ahead[1];
-    down[2] = origin[2] - 24.0;
+/* 1.0.77/1.0.84 (player-release): duck pop on the cs2 movement path.  The cs1.6
+ * path raises its requests in CS16_TrackDuckIntent / OnPostThink and answers them
+ * in CS16_OnRunCmd; the cs2 path never reaches those.  This mirrors BOTH:
+ *   - on landing (air -> ground) with duck held on the landing command and
+ *     hold/auto armed, raise g_bCS2AutoPopRequest and deliver on this command
+ *     (the direct held-duck jump, modes 0/1/2);
+ *   - on a manual half-duck release (ground, press shorter than duck_full_ms),
+ *     raise g_bCS2PopRequest and deliver in the same command.
+ * The two-switch condition is CS16_DuckPopOn(), so an assist switch implies the
+ * pop itself just like the cs1.6 path.  Returns true when buttons changed. */
+bool CS16_PopAssistCs2(int client, int &buttons)
+{
+    if (client < 1 || client > MaxClients)
+        return false;
 
-    TR_TraceRayFilter(ahead, down, MASK_PLAYERSOLID_BRUSHONLY, RayType_EndPoint, CS16_TraceFilterSelf, client);
-    if (TR_DidHit())
+    /* Restore the steady jump height from the previous command's one-tick window
+     * (the same call CS16_OnRunCmd makes at its top). */
+    CS16_JumpHeightRestoreTick();
+
+    if (!IsClientInGame(client) || !IsPlayerAlive(client))
+        return false;
+
+    bool nowGround = (GetEntityFlags(client) & FL_ONGROUND) != 0;
+    int preButtons = buttons;
+    bool changed = false;
+
+    /* Landing tick L -> this call is L+1, the same transition the bhop helper
+     * uses: lastGround is false (L started airborne), nowGround is true. */
+    if (g_bCS2PopGroundValid[client] && !g_bCS2PopLastGround[client] && nowGround)
     {
-        TR_GetEndPosition(hitPos);
-        return 32.0 * TR_GetFraction();
+        bool popAutoSw = (g_cvCS16DuckPopAuto != null && GetConVarBool(g_cvCS16DuckPopAuto));
+        bool popHoldSw = (g_cvCS16DuckPopHold != null && GetConVarBool(g_cvCS16DuckPopHold));
+        if ((popAutoSw || popHoldSw)
+            && (g_iCS2PopLastButtons[client] & IN_DUCK) != 0
+            && (g_iCS2PopLastButtons[client] & IN_JUMP) == 0
+            && !IsFakeClient(client))
+            g_bCS2AutoPopRequest[client] = true;
     }
 
-    hitPos[0] = 0.0;
-    hitPos[1] = 0.0;
-    hitPos[2] = 0.0;
-    return 0.0;
+    /* AUTO-POP delivery first (same order as CS16_OnRunCmd): the switch must
+     * still be armed and the player's own duck key must still be down. */
+    if (g_bCS2AutoPopRequest[client])
+    {
+        g_bCS2AutoPopRequest[client] = false;
+        if ((buttons & IN_DUCK) != 0 && !IsFakeClient(client))
+            changed = CS16_PopDeliverCs2(client, buttons, true);
+    }
+
+    bool held = (buttons & IN_DUCK) != 0;
+    bool wasHeld = g_bCS2DuckHeld[client];
+    if (held && !wasHeld)
+    {
+        g_iCS2DuckStartTick[client] = GetGameTickCount();
+    }
+    else if (!held && wasHeld)
+    {
+        int fullMs = (g_cvCS16DuckFullMs != null) ? GetConVarInt(g_cvCS16DuckFullMs) : 400;
+        int heldTicks = GetGameTickCount() - g_iCS2DuckStartTick[client];
+        if (heldTicks < 0)
+            heldTicks = 0;
+        int heldMs = RoundToNearest(float(heldTicks) * GetTickInterval() * 1000.0);
+        if (nowGround && heldMs < fullMs && CS16_DuckPopOn())
+            g_bCS2PopRequest[client] = true;
+    }
+    g_bCS2DuckHeld[client] = held;
+
+    if (!changed && g_bCS2PopRequest[client])
+    {
+        g_bCS2PopRequest[client] = false;
+        if (CS16_DuckPopOn() && nowGround && IsPlayerAlive(client))
+        {
+            if (CS16_PopDeliverCs2(client, buttons, false))
+                changed = true;
+        }
+    }
+    else if (changed)
+        g_bCS2PopRequest[client] = false;
+
+    g_bCS2PopLastGround[client] = nowGround;
+    g_bCS2PopGroundValid[client] = true;
+    g_iCS2PopLastButtons[client] = preButtons;
+    return changed;
 }
 
 public bool CS16_TraceFilterSelf(int entity, int contentsMask, any data)
@@ -899,8 +884,6 @@ void CS16_TrackDuckIntent(int client, int buttons)
         int heldMs = RoundToNearest(float(heldTicks) * GetTickInterval() * 1000.0);
         bool fullyDucked = (heldMs >= fullMs);
 
-        LogToFile("cs16_trace.log", "DUCK-REL client=%d held_ms=%d ms=%d ducked=%d ground=%d full=%d",
-                  client, heldMs, duckMs, ducked, onground ? 1 : 0, fullyDucked ? 1 : 0);
 
         if (fullyDucked)
         {
@@ -917,8 +900,6 @@ void CS16_TrackDuckIntent(int client, int buttons)
                 {
                     g_iCS16DuckAirCounts[client]++;
                 }
-                LogToFile("cs16_trace.log", "DUCK-AIR-COUNT client=%d banked=%d tick=%d",
-                          client, g_iCS16DuckAirCounts[client], GetGameTickCount());
             }
             else
             {
@@ -942,9 +923,6 @@ void CS16_TrackDuckIntent(int client, int buttons)
                 if (CS16_DuckPopOn())
                 {
                     g_bCS16PopRequest[client] = true;
-                    LogToFile("cs16_trace.log", "POP-REQ client=%d held_ms=%d tk=%d h=%.2f",
-                              client, heldMs, GetGameTickCount(),
-                              (g_cvCS16DuckPopH != null) ? GetConVarFloat(g_cvCS16DuckPopH) : 18.0);
                 }
             }
         }
@@ -1023,8 +1001,6 @@ void CS16_ApplyDuckLift(int client)
 
     g_fCS16DuckLiftLast[client] = lift;
     g_iCS16DuckSlides[client]++;
-    LogToFile("cs16_trace.log", "DUCK-SLIDE client=%d lift=%.1f asked=%.1f vz=%.1f tick=%d",
-              client, lift, maxLift, impulse, GetGameTickCount());
 }
 
 float CS16_EdgeMultiplier(int client, const float wish[3])
@@ -1083,16 +1059,6 @@ public void CS16_OnPostThink(int client)
     if (client < 1 || client > MaxClients)
         return;
 
-    /* Q1 (docs\39): counted before every gate, so the number is "how often does
-     * the engine fire PostThink for this client", compared against the pre-hook
-     * count and the game tick by sm_cs16_callrate. */
-    g_iCS16PostCalls[client]++;
-
-    /* docs\73 §6.3: sample the pop's own tick while the constant window is still open.
-     * Before every gate on purpose -- ShouldTakeOver/manual-model switches must not make
-     * the reading disappear, and it is a no-op unless a window is armed. */
-    CS16_PopConstProbe(client);
-
     if (!CS16_ShouldTakeOver(client))
     {
         /* 1.0.23 stale-velocity guard: whatever this module wrote last tick is
@@ -1113,7 +1079,6 @@ public void CS16_OnPostThink(int client)
     int tickNow = GetGameTickCount();
     if (g_iCS16LastPhysTick[client] == tickNow)
     {
-        g_iCS16RepeatTicks[client]++;
         if (g_bCS16WantValid[client])
         {
             /* HORIZONTAL ONLY.  The vertical component is engine-owned (gravity
@@ -1145,10 +1110,7 @@ public void CS16_OnPostThink(int client)
         if (gap > CS16_MAX_TICK_GAP)
             gap = CS16_MAX_TICK_GAP;
     }
-    if (gap > 1)
-        g_iCS16GapTicks[client]++;
     g_iCS16LastPhysTick[client] = tickNow;
-    g_iCS16PhysTicks[client]++;
 
     float vel[3];
     GetEntPropVector(client, Prop_Data, "m_vecVelocity", vel);
@@ -1223,8 +1185,6 @@ public void CS16_OnPostThink(int client)
         char kindBuf[8];
         CS16_DuckCountName(g_iCS16JumpKind[client], kindBuf, sizeof(kindBuf));
 
-        LogToFile("cs16_trace.log", "TAKEOFF client=%d z=%.1f vz=%.2f ducks=%d kind=%s",
-                  client, g_fCS16JumpFrom[client][2], vel[2], ducks, kindBuf);
     }
 
     float wish[3];
@@ -1232,21 +1192,6 @@ public void CS16_OnPostThink(int client)
     wish[1] = g_fCS16Wish[client][1];
     wish[2] = 0.0;
 
-    /* Test-only override (sm_cs16_forcewish): lets the tick path be exercised
-     * when no keyboard input can be delivered.  Bounded by the tick counter and
-     * inert unless a ROOT command armed it. */
-    /* K8 (docs\05 12.4): while a forcewish window is armed, one FTICK line per
-     * tick records the speed AND the edge multiplier that acted on it, so the
-     * realised multiplier can be read as a ratio of per-tick speed drops instead
-     * of inferred from a model.  Gated by forcewish AND debug, so a normal
-     * server never writes these lines. */
-    bool forced = (g_iCS16ForceTicks[client] > 0);
-    if (forced)
-    {
-        wish[0] = g_fCS16ForceWish[client][0];
-        wish[1] = g_fCS16ForceWish[client][1];
-        g_iCS16ForceTicks[client]--;
-    }
 
     float base = CS16_BaseSpeed(client);
     float duckmult = GetConVarFloat(g_cvCS16DuckMult);
@@ -1270,9 +1215,6 @@ public void CS16_OnPostThink(int client)
      * pairing untouched. */
     if (g_cvCS16AirDuck != null && GetConVarBool(g_cvCS16AirDuck))
         airTarget = g_bCS16DuckHeld[client] ? (base * duckmult) : base;
-    /* What the model accelerates against this tick, for the SPEED telemetry. */
-    float wishspeed = g_bCS16Moving[client] ? ((onground) ? target : airTarget) : 0.0;
-
     /* Solvency of the two numbers (P3):
      *   target    -- what the player may reach while running straight; it is
      *                also the acceleration budget, so it stays the weapon speed
@@ -1402,19 +1344,6 @@ public void CS16_OnPostThink(int client)
     SetEntPropVector(client, Prop_Data, "m_vecVelocity", vel);
     SetEntPropFloat(client, Prop_Data, "m_flMaxspeed", engineMax);
 
-    /* K1 replay trace: what the model was given and what it produced this tick.
-     * Bounded by the arm command, so a normal server never writes it. */
-    if (g_iCS16TraceTicks[client] > 0)
-    {
-        g_iCS16TraceTicks[client]--;
-        g_iCS16TraceNum[client]++;
-        LogToFile("cs16_trace.log",
-                  "K1T n=%d tk=%d yaw=%.3f btn=%d ground=%d duck=%d spd=%.3f vx=%.3f vy=%.3f wx=%.3f wy=%.3f tgt=%.1f wspd=%.1f pvx=%.3f pvy=%.3f",
-                  g_iCS16TraceNum[client], GetGameTickCount(), g_fCS16ViewYaw[client],
-                  g_iCS16Buttons[client], onground ? 1 : 0, ducked ? 1 : 0,
-                  SquareRoot(vel[0] * vel[0] + vel[1] * vel[1]), vel[0], vel[1], wish[0], wish[1], target,
-                  wishspeed, prevX, prevY);
-    }
 
     /* Speed licence (docs\31 §8.7g/§8.7h).
      *
@@ -1476,18 +1405,6 @@ public void CS16_OnPostThink(int client)
     g_fCS16LastMax[client] = engineMax;
     g_bCS16VelValid[client] = true;
 
-    /* Write trace: the first few airborne ticks show whether the vertical value
-     * survives to the next tick (wrote vs read back) next to the position Z. */
-    if (g_cvCS16Debug != null && GetConVarBool(g_cvCS16Debug) && !onground && g_iCS16ZTrace[client] < 6)
-    {
-        float rb[3];
-        float pos[3];
-        GetEntPropVector(client, Prop_Data, "m_vecVelocity", rb);
-        GetClientAbsOrigin(client, pos);
-        LogToFile("cs16_trace.log", "ZTRACE client=%d n=%d wrote=%.2f read=%.2f posZ=%.1f",
-                  client, g_iCS16ZTrace[client], vel[2], rb[2], pos[2]);
-        g_iCS16ZTrace[client]++;
-    }
     g_iCS16Writes++;
 
     /* Measurement: horizontal speed is what K1/K9 talk about.
@@ -1501,18 +1418,6 @@ public void CS16_OnPostThink(int client)
      * call saw the same origin and logged dsp=0. */
     float hspeed = SquareRoot(vel[0] * vel[0] + vel[1] * vel[1]);
 
-    /* docs\73 section 8.20 speed probe: every 4 ticks, GROUND OR AIR.  First version
-     * sat inside the airborne branch, so the ground sat at 0 samples while the friction
-     * round waited for a decay curve that could never appear (2026-12-13 11:55). */
-    if (g_cvCS16SpeedProbe != null && GetConVarBool(g_cvCS16SpeedProbe))
-    {
-        float evel2[3];
-        GetEntPropVector(client, Prop_Data, "m_vecVelocity", evel2);
-        float eh2 = SquareRoot(evel2[0] * evel2[0] + evel2[1] * evel2[1]);
-        LogToFile("cs16_trace.log", "SPDP client=%d tk=%d speed=%.2f engine=%.2f target=%.1f ground=%d move=%d",
-                  client, tickNow, hspeed, eh2, g_fCS16LastTarget[client],
-                  onground ? 1 : 0, g_bCS16Moving[client] ? 1 : 0);
-    }
 
     /* Stash what the frame handler prints (it cannot see these locals). */
     g_fCS16LastEdge[client]  = edge;
@@ -1547,7 +1452,6 @@ public void CS16_OnPostThink(int client)
         bool popHoldSw = (g_cvCS16DuckPopHold != null && GetConVarBool(g_cvCS16DuckPopHold));
         bool autoAll  = (popAutoSw || popHoldSw) && (g_iCS16Buttons[client] & IN_DUCK) != 0;
         bool autoHold = autoAll;
-        bool moving   = g_bCS16Moving[client];   /* logged only; no longer a gate */
         /* docs\71/72: an explicit JUMP hold outranks the duck pop at the same landing.
          * Before this, holding both keys armed the pop, and the pop then CANCELLED the
          * bhop delivery ("pop wins") -- measured on the owner's listen host 22:05:41:
@@ -1561,8 +1465,6 @@ public void CS16_OnPostThink(int client)
              * both now need the key -- "who turned it on" is a different fact from
              * "who is holding", and the trace should be able to say both. */
             g_iCS16AutoPopSrc[client] = popAutoSw ? 1 : 2;
-            if (autoHold)
-                LogToFile("cs16_trace.log", "POP-HOLD-ARM client=%d tk=%d", client, tickNow);
         }
 
         /* HOLD-JUMP AUTO BHOP (docs\71 §A): the same landing tick, the same two
@@ -1585,8 +1487,6 @@ public void CS16_OnPostThink(int client)
                  * that says whether a chain keeps its ground speed or decays.  POP-LAND
                  * only exists on the pop path, so a bhop chain had no per-segment speed
                  * at all until this line (docs\73 stage 5, the human round). */
-                LogToFile("cs16_trace.log", "BHOP-ARM client=%d tk=%d mv=%d spd=%.1f",
-                          client, tickNow, moving ? 1 : 0, hspeed);
             }
         }
 
@@ -1602,8 +1502,6 @@ public void CS16_OnPostThink(int client)
             g_bCS16PopAirDucked[client] = false;
             g_iCS16PopLands++;
             g_iCS16ZTrace[client] = 0;
-            LogToFile("cs16_trace.log", "POP-LAND client=%d z=%.1f speed=%.1f apex=%.2f tk=%d",
-                      client, g_fCS16JumpFrom[client][2], hspeed, g_fCS16PopApex[client], tickNow);
         }
         else
         {
@@ -1675,16 +1573,6 @@ public void CS16_OnPostThink(int client)
         if (hspeed > g_fCS16JumpAirPeak[client])
             g_fCS16JumpAirPeak[client] = hspeed;
 
-        /* docs\73 section 8.16 probe: our number next to the engine's, same tick. */
-        if (g_cvCS16AirProbe != null && GetConVarBool(g_cvCS16AirProbe) && (tickNow % 4) == 0)
-        {
-            float evel[3];
-            GetEntPropVector(client, Prop_Data, "m_vecVelocity", evel);
-            float eh = SquareRoot(evel[0] * evel[0] + evel[1] * evel[1]);
-            LogToFile("cs16_trace.log", "AIRP client=%d tk=%d model=%.2f engine=%.2f take=%.2f vz=%.2f",
-                      client, tickNow, hspeed, eh, g_fCS16JumpTakeSpeed[client], vel[2]);
-        }
-
         /* Apex: how high the player actually got above the last ground Z.
          * vz^2/(2*800) = 45 u for a correct 268.328 impulse; anything lower
          * means the impulse arrived late or was clamped. */
@@ -1719,12 +1607,6 @@ public void CS16_OnPostThink(int client)
         g_fCS16Peak[client] = hspeed;
 
     g_iCS16Tick[client]++;
-    if (g_cvCS16Debug != null && GetConVarBool(g_cvCS16Debug) && (g_iCS16Tick[client] % 16) == 0)
-    {
-        PrintToServer("[CS16] SPEED client=%d speed=%.2f wish=%.1f target=%.1f cap=%.1f duck=%d ground=%d peak=%.2f",
-                      client, hspeed, wishspeed, target, engineMax, ducked ? 1 : 0, onground ? 1 : 0,
-                      g_fCS16Peak[client]);
-    }
 }
 
 /* D-3: the jump impulse is written after the event fired, so the value is the
@@ -1747,7 +1629,6 @@ public void CS16_Event_PlayerJump(Event event, const char[] name, bool dontBroad
     float vel[3];
     GetEntPropVector(client, Prop_Data, "m_vecVelocity", vel);
 
-    float before = vel[2];
     vel[2] = GetConVarFloat(g_cvCS16JumpSpeed);
     SetEntPropVector(client, Prop_Data, "m_vecVelocity", vel);
 
@@ -1768,10 +1649,6 @@ public void CS16_Event_PlayerJump(Event event, const char[] name, bool dontBroad
      * that proves the overwrite. */
     g_bCS16JumpPending[client] = true;
 
-    if (g_cvCS16Debug != null && GetConVarBool(g_cvCS16Debug))
-        LogToFile("cs16_trace.log", "JUMPWRITE client=%d before=%.2f wrote=%.2f onground=%d",
-                  client, before, vel[2],
-                  ((GetEntityFlags(client) & FL_ONGROUND) != 0) ? 1 : 0);
 }
 
 /* K4 (docs\20 搂11): the engine writes the survivor jump impulse itself.
@@ -1877,16 +1754,6 @@ public MRESReturn CS16_OnJumpImpulsePost(Address pThis)
      * first question every time this stops working, and without it the only
      * evidence is a takeoff speed that stayed at 237.  Capped so a function that
      * turns out to run every tick cannot flood the log. */
-    bool dbg = (g_cvCS16Debug != null && GetConVarBool(g_cvCS16Debug));
-    if (dbg && g_iCS16JumpLogged < 20)
-    {
-        int pDbg = LoadFromAddress(pThis + view_as<Address>(4), NumberType_Int32);
-        int mDbg = LoadFromAddress(pThis + view_as<Address>(8), NumberType_Int32);
-        float vDbg = (mDbg != 0) ? view_as<float>(LoadFromAddress(view_as<Address>(mDbg) + view_as<Address>(0x48), NumberType_Int32)) : -1.0;
-        LogToFile("cs16_trace.log", "JUMPHOOK n=%d this=%d player=%d mv=%d vz=%.2f",
-                  g_iCS16JumpLogged, pThis, pDbg, mDbg, vDbg);
-        g_iCS16JumpLogged++;
-    }
 
     float impulse = GetConVarFloat(g_cvCS16JumpImpulse);
     if (impulse <= 0.0)
@@ -1898,7 +1765,11 @@ public MRESReturn CS16_OnJumpImpulsePost(Address pThis)
         return MRES_Ignored;
 
     int client = CS2M_MoveClientFromPlayerAddress(view_as<Address>(playerAddr));
-    if (!CS16_ShouldTakeOver(client))
+    bool cs16Owns = CS16_ShouldTakeOver(client);
+    /* 1.0.77 (player-release): the cs2-model duck pop uses the same detour for
+     * its impulse, but only when a pop jump was armed; ordinary cs2 jumps must
+     * keep the engine's own impulse. */
+    if (!cs16Owns && !g_bCS16PopJump[client])
     {
         g_iCS16JumpSkipped++;
         return MRES_Ignored;
@@ -2016,11 +1887,12 @@ public MRESReturn CS16_OnJumpImpulsePost(Address pThis)
         g_iCS16DuckRun[client]++;
         g_fCS16LastPopTime[client] = GetGameTime();
 
-        int modeNow = (g_cvCS16DuckPopMode != null) ? GetConVarInt(g_cvCS16DuckPopMode) : 0;
-        LogToFile("cs16_trace.log", "POP-JUMP client=%d h=%.2f extra=%.2f wrote=%.2f engine=%.2f scale=%.3f mode=%d tk=%d",
-                  client, hPop, extraH, impulsePop * scale, vz, scale, modeNow, GetGameTickCount());
         return MRES_Ignored;
     }
+
+    /* cs2 ordinary jumps never take the cs1.6 impulse path. */
+    if (!cs16Owns)
+        return MRES_Ignored;
 
     /* Count-jump boost (docs\61 P2): a jump within CS16_DUCK_COUNT_WINDOW ticks of a
      * HALF-duck release leaves the ground with the lift's equivalent velocity on top
@@ -2065,8 +1937,6 @@ public MRESReturn CS16_OnJumpImpulsePost(Address pThis)
                 float v1 = SquareRoot(v0 * v0 + 2.0 * g * h);
                 float boost = v1 - v0;
                 impulse += (scale != 0.0) ? (boost / scale) : 0.0;
-                LogToFile("cs16_trace.log", "DUCK-BOOST client=%d v0=%.1f v1=%.1f counts=%d gain_u=%.1f tick=%d",
-                          client, v0, v1, counts, h, GetGameTickCount());
             }
             /* Consumed: one duck count pays for one jump, so spam cannot stack it
              * from a single release.  A second count needs a second release. */
@@ -2083,9 +1953,6 @@ public MRESReturn CS16_OnJumpImpulsePost(Address pThis)
     StoreToAddress(vzAddr, view_as<int>(impulse * scale), NumberType_Int32);
     g_iCS16JumpWrites++;
 
-    if (g_cvCS16Debug != null && GetConVarBool(g_cvCS16Debug))
-        LogToFile("cs16_trace.log", "JUMPIMP client=%d engine=%.2f wrote=%.2f scale=%.3f",
-                  client, vz, impulse * scale, scale);
 
     return MRES_Ignored;
 }
@@ -2146,25 +2013,6 @@ void CS16_OnGameFrame()
             if (!tickAccurate && dsp > 0.0 && dvCeil > 0.0 && dsp <= dvCeil && dsp > g_fCS16PosPeak[client])
                 g_fCS16PosPeak[client] = dsp;
         }
-        /* docs\80 experiment: a parity sample for a REAL client only.  SPDP compares
-         * two velocity reads (it is a self-check, not a prediction check); this line
-         * compares the model's speed against the displacement rate, which is the only
-         * evidence of what the engine+client actually did.  Off unless the speed probe
-         * is on, and never for bots (their movement is NextBot, not usercmd). */
-        if (g_cvCS16SpeedProbe != null && GetConVarBool(g_cvCS16SpeedProbe)
-            && !IsFakeClient(client) && g_bCS16OriginValid[client] && dsp > 1.0)
-        {
-            if (now >= g_fCS16ParityNext[client])
-            {
-                g_fCS16ParityNext[client] = now + 0.25;
-                float model = g_fCS16LastSpeed[client];
-                LogToFile("cs16_trace.log", "PARITY client=%d tk=%d speed=%.2f dsp=%.2f ratio=%.3f ground=%d",
-                          client, GetGameTickCount(), model, dsp,
-                          (model > 1.0) ? (dsp / model) : 0.0,
-                          (GetEntityFlags(client) & FL_ONGROUND) ? 1 : 0);
-            }
-        }
-
         /* docs\73 section 8.30: the air PATH is accumulated HERE, once per FRAME,
          * not in PostThink.  PostThink runs 1.1-2.0 times per frame and the reason the
          * position channel already lives in this callback applies verbatim: per-call
@@ -2183,20 +2031,6 @@ void CS16_OnGameFrame()
         g_fCS16LastOrigin[client][2] = org[2];
         g_bCS16OriginValid[client] = true;
 
-        bool forced = (g_iCS16ForceTicks[client] > 0);
-        if (forced && g_cvCS16Debug != null && GetConVarBool(g_cvCS16Debug))
-        {
-            float vel[3];
-            GetEntPropVector(client, Prop_Data, "m_vecVelocity", vel);
-            float hspeed = SquareRoot(vel[0] * vel[0] + vel[1] * vel[1]);
-
-            g_iCS16ForceTickNum[client]++;
-            LogToFile("cs16_trace.log",
-                      "FTICK client=%d n=%d tk=%d speed=%.2f edge=%.2f ground=%d target=%.1f duck=%d x=%.2f y=%.2f z=%.2f dsp=%.2f dt=%.5f ms=%.1f",
-                      client, g_iCS16ForceTickNum[client], GetGameTickCount(), hspeed,
-                      g_fCS16LastEdge[client], g_iCS16LastGround[client], g_fCS16LastTarget[client],
-                      g_iCS16LastDuck[client], org[0], org[1], org[2], dsp, dt, g_fCS16LastMax[client]);
-        }
     }
 }
 /* ---------------------------------------------------------------------------
@@ -2257,196 +2091,7 @@ stock float CS16_LoadF(Address base, int off)
     return view_as<float>(LoadFromAddress(base + view_as<Address>(off), NumberType_Int32));
 }
 
-stock void CS16_StoreF(Address base, int off, float value)
-{
-    StoreToAddress(base + view_as<Address>(off), view_as<int>(value), NumberType_Int32);
-}
 
-/* ---------------------------------------------------------------------------
- * P-A (docs\62 §三): is there a vertical write point that is NOT the jump
- * function?
- *
- * docs\61 measured three channels dead: TeleportEntity on the entity origin,
- * m_vecVelocity written in PostThink, m_vecVelocity written in OnPlayerRunCmd.
- * All three wrote the ENTITY, and the engine recomputed over them.
- *
- * CS2Movement's velocity delivery draws exactly the distinction that matters
- * here: writing the MOVE's own fields in the FullWalkMove PRE-hook is consumed
- * by the engine -- docs\31 §8.7e measured a real path speed of 73.5 u/s for a
- * write of 60 and 222.5 for a write of 250.  The HORIZONTAL half of
- * CMoveData+0x40/44/48 is therefore a live write point, and nobody has ever
- * tried the VERTICAL half of the same struct from the same place.
- *
- * Two modes, because CS 1.6's double duck is a LIFT and a jump is a VELOCITY,
- * and the whole point of the mechanism is that they are not the same thing:
- *   mode 1: mv+0x48 += sqrt(2*g*h)   a velocity -- what a jump is
- *   mode 2: mv+0xA4 += h            the move's own origin -- a real lift, the
- *                                   shape CS 1.6's premature un-crouch produces
- *
- * Every fire logs the state BEFORE, and the next entry of this hook logs the
- * state AFTER, so "did the engine consume the write" is a measured difference
- * (dz / dvz) rather than an opinion.  No client is needed: FullWalkMove runs for
- * every client the movement owns, including one driven by sm_cs16_forcewish.
- *
- * Gated by cs16movement_mv_lift (0 = off, shipped behaviour) and armed per
- * client by sm_cs16_mvlift, so this can never fire by accident.
- * --------------------------------------------------------------------------- */
-int   g_iMvLiftArmed[MAXPLAYERS + 1];
-int   g_iMvLiftMode[MAXPLAYERS + 1];
-int   g_iMvLiftPend[MAXPLAYERS + 1];
-int   g_iMvLiftPendTick[MAXPLAYERS + 1];
-float g_fMvLiftPendZ[MAXPLAYERS + 1];
-float g_fMvLiftPendVz[MAXPLAYERS + 1];
-int   g_iMvLiftFires = 0;
-int   g_iMvLiftAfter = 0;
-float g_fMvLiftLastDz = 0.0;
-float g_fMvLiftLastDvz = 0.0;
-
-/** mv origin z (0x9C/0xA0/0xA4 is the move's own origin -- the same triple the
- * delivery servo's displacement sample reads, docs\31 §8.7f). */
-#define CS16_MV_ORIGIN_Z 0xA4
-#define CS16_MV_VEL_Z    0x48
-
-stock void CS16_MvLiftTick(Address pThis)
-{
-    if (g_cvCS16MvLift == null || pThis == Address_Null)
-        return;
-
-    int mode = GetConVarInt(g_cvCS16MvLift);
-    if (mode <= 0)
-        return;
-
-    int playerAddr = LoadFromAddress(pThis + view_as<Address>(4), NumberType_Int32);
-    int mv         = LoadFromAddress(pThis + view_as<Address>(8), NumberType_Int32);
-    if (playerAddr == 0 || mv == 0)
-        return;
-
-    int client = CS2M_MoveClientFromPlayerAddress(view_as<Address>(playerAddr));
-    if (client < 1 || client > MaxClients || !IsClientInGame(client))
-        return;
-
-    /* The measurement half: what the engine did with the previous write.  Runs
-     * even when nothing is armed, because it is the answer to the question. */
-    if (g_iMvLiftPend[client] > 0)
-    {
-        float zNow  = CS16_LoadF(view_as<Address>(mv), CS16_MV_ORIGIN_Z);
-        float vzNow = CS16_LoadF(view_as<Address>(mv), CS16_MV_VEL_Z);
-        int   tickNow = GetGameTickCount();
-
-        g_fMvLiftLastDz  = zNow - g_fMvLiftPendZ[client];
-        g_fMvLiftLastDvz = vzNow - g_fMvLiftPendVz[client];
-        g_iMvLiftAfter++;
-
-        LogToFile("cs16_trace.log",
-                  "MVLIFT-AFTER client=%d tk=%d dticks=%d mode=%d z0=%.2f z1=%.2f dz=%.2f vz0=%.2f vz1=%.2f mv=%d",
-                  client, tickNow, tickNow - g_iMvLiftPendTick[client], g_iMvLiftPend[client],
-                  g_fMvLiftPendZ[client], zNow, g_fMvLiftLastDz,
-                  g_fMvLiftPendVz[client], vzNow, mv);
-        g_iMvLiftPend[client] = 0;
-    }
-
-    if (g_iMvLiftArmed[client] <= 0)
-        return;
-
-    int writeMode = (g_iMvLiftMode[client] > 0) ? g_iMvLiftMode[client] : mode;
-    float h = (g_cvCS16MvLiftH != null) ? GetConVarFloat(g_cvCS16MvLiftH) : 18.0;
-    if (h < 0.0)
-        h = 0.0;
-
-    float z0  = CS16_LoadF(view_as<Address>(mv), CS16_MV_ORIGIN_Z);
-    float vz0 = CS16_LoadF(view_as<Address>(mv), CS16_MV_VEL_Z);
-    float wrote = 0.0;
-
-    if (writeMode == 1)
-    {
-        /* sqrt(2*g*h) on top of the vertical speed the tick already carries: a
-         * takeoff must not lose its own vz, and an 18 u ask is an ADDITION. */
-        float g = 800.0;
-        float v1 = (vz0 > 0.0) ? SquareRoot(vz0 * vz0 + 2.0 * g * h) : SquareRoot(2.0 * g * h);
-        CS16_StoreF(view_as<Address>(mv), CS16_MV_VEL_Z, v1);
-        wrote = v1;
-    }
-    else
-    {
-        CS16_StoreF(view_as<Address>(mv), CS16_MV_ORIGIN_Z, z0 + h);
-        wrote = z0 + h;
-    }
-
-    g_iMvLiftPend[client]     = writeMode;
-    g_iMvLiftPendTick[client] = GetGameTickCount();
-    g_fMvLiftPendZ[client]    = z0;
-    g_fMvLiftPendVz[client]   = vz0;
-    g_iMvLiftArmed[client]--;
-    g_iMvLiftFires++;
-
-    LogToFile("cs16_trace.log",
-              "MVLIFT-FIRE client=%d tk=%d mode=%d h=%.2f mv=%d z0=%.2f vz0=%.2f wrote=%.2f onground=%d armed_left=%d",
-              client, g_iMvLiftPendTick[client], writeMode, h, mv, z0, vz0, wrote,
-              ((GetEntityFlags(client) & FL_ONGROUND) != 0) ? 1 : 0, g_iMvLiftArmed[client]);
-}
-
-/* sm_cs16_mvlift <mode 0|1|2> [n] [#userid]
- * mode 0 prints the counters and disarms; the write modes arm n entries (capped
- * so a typo cannot keep writing for a whole round). */
-public Action CS16_Cmd_MvLift(int client, int args)
-{
-    if (args < 1)
-    {
-        ReplyToCommand(client, "%s usage: sm_cs16_mvlift <mode 0|1|2> [n] [#userid]", CS2U_PREFIX);
-        return Plugin_Handled;
-    }
-
-    char a[16];
-    GetCmdArg(1, a, sizeof(a));
-    int mode = StringToInt(a);
-    if (mode < 0 || mode > 2)
-    {
-        ReplyToCommand(client, "%s mvlift mode must be 0 (counters), 1 (vz) or 2 (origin z)", CS2U_PREFIX);
-        return Plugin_Handled;
-    }
-
-    if (mode == 0)
-    {
-        int armed = 0;
-        for (int i = 1; i <= MaxClients; i++)
-            armed += g_iMvLiftArmed[i];
-        ReplyToCommand(client,
-                       "[CS16] mvlift fires=%d after=%d last_dz=%.2f last_dvz=%.2f armed=%d cvar=%d h=%.2f",
-                       g_iMvLiftFires, g_iMvLiftAfter, g_fMvLiftLastDz, g_fMvLiftLastDvz, armed,
-                       (g_cvCS16MvLift != null) ? GetConVarInt(g_cvCS16MvLift) : -1,
-                       (g_cvCS16MvLiftH != null) ? GetConVarFloat(g_cvCS16MvLiftH) : -1.0);
-        if (g_iMvLiftFires == 0)
-            ReplyToCommand(client, "%s nothing has fired yet -- the cvar must be non-zero AND the client must be moving (FullWalkMove)", CS2U_PREFIX);
-        return Plugin_Handled;
-    }
-
-    int n = 1;
-    if (args >= 2)
-    {
-        GetCmdArg(2, a, sizeof(a));
-        int parsed = StringToInt(a);
-        if (parsed > 0)
-            n = parsed;
-    }
-    if (n > 200)
-        n = 200;
-
-    int target = CS16_ResolveTarget(client, args, 3);
-    if (target <= 0)
-        return Plugin_Handled;
-
-    g_iMvLiftArmed[target] = n;
-    g_iMvLiftMode[target] = mode;
-    g_iMvLiftPend[target] = 0;
-
-    ReplyToCommand(client, "[CS16] mvlift armed client=%d mode=%d n=%d h=%.2f -> %s",
-                   target, mode, n,
-                   (g_cvCS16MvLiftH != null) ? GetConVarFloat(g_cvCS16MvLiftH) : 18.0,
-                   (mode == 1) ? "CMoveData+0x48 vz" : "CMoveData+0xA4 origin z");
-    if (g_cvCS16MvLift == null || GetConVarInt(g_cvCS16MvLift) == 0)
-        ReplyToCommand(client, "%s note: cs16movement_mv_lift is 0, so nothing will fire -- sm_cvar cs16movement_mv_lift %d", CS2U_PREFIX, mode);
-    return Plugin_Handled;
-}
 
 /* CJ / DCJ / MCJ (docs\62 §1.5, UQJumpstats 口径).
  *
@@ -2466,8 +2111,6 @@ stock int CS16_ConsumeDuckRun(int client)
     float window = (g_cvCS16DuckCountWindow != null) ? GetConVarFloat(g_cvCS16DuckCountWindow) : 2.0;
     if (window > 0.0 && n > 0 && (GetGameTime() - g_fCS16LastPopTime[client]) > window)
     {
-        LogToFile("cs16_trace.log", "DUCK-COUNT-STALE client=%d run=%d age=%.3f",
-                  client, n, GetGameTime() - g_fCS16LastPopTime[client]);
         n = 0;
     }
     return n;
@@ -2495,155 +2138,6 @@ stock void CS16_DuckCountName(int kind, char[] buf, int maxlen)
     }
 }
 
-/* ---------------------------------------------------------------------------
- * Per-slot vtable probe (docs\31 §8.7f.2, 2026-12-09)
- *
- * The open question: which function applies the clamp that holds a delivered
- * 250 u/s at 220?  Static reading failed three times (see §8.7f.1): the two
- * functions that write CMoveData+0x40 and are reachable from the pre-hook's
- * caller are NOT on the per-tick path, and the mover is not in the player's
- * vtable either.  Guessing call graphs is over.
- *
- * So: ask the engine.  At the first tick the pre-hook sees a live movement
- * object, this module reads that object's vtable and installs ONE read-only POST
- * detour on every slot the movement entry dispatches through.  Each hit logs
- * which slot it was, the game tick and `mv+0x40/0x9C` at that moment, so the
- * per-tick call order, and the one slot after which the velocity changed, come
- * straight out of the log instead of out of an argument.
- *
- * Cost and risk: this is 12 trampolines plus 12 callbacks, installed only when
- * cs16movement_vt_probe is 1, and it is instrumentation, not a feature.  A slot
- * that expects a return value in eax/edx is the crash candidate -- if the server
- * dies, the last VTPROBE line names the slot, which is itself the answer for
- * that slot ("it returns something, do not hook it again").
- *
- * The slot list is every virtual the movement entry calls (Ghidra decompile of
- * 0x100F9680): 0x54 0x58 0x64 0x70 0x74 0x84 0x88 0x98 0xC0 0xC8 0xD4 0xF8.
- * 0xC0 is skipped by definition: it is the entry function this module already
- * hooks (a second detour on the same address never fires -- docs\27 §7.6).
- * --------------------------------------------------------------------------- */
-#define CS16_VT_SLOTS 12
-
-DynamicDetour g_hVtProbe[CS16_VT_SLOTS];
-Address       g_adVtProbeTarget[CS16_VT_SLOTS];
-int           g_iVtProbeHits[CS16_VT_SLOTS];
-int           g_iVtProbeTicks[CS16_VT_SLOTS];
-bool          g_bVtProbeInstalled = false;
-bool          g_bVtProbePending = false;
-Address       g_pVtProbeBase = Address_Null;
-int           g_iVtProbeSlotOff[CS16_VT_SLOTS] = { 0x54, 0x58, 0x64, 0x70, 0x74, 0x84, 0x88, 0x98, 0xC0, 0xC8, 0xD4, 0xF8 };
-
-/** Record one hit: slot, tick, the velocity and origin the engine has at that
- * point in the tick.  Written for every hit -- the ORDER is the evidence, so a
- * throttle would destroy it.  The probe is off by default for that reason. */
-stock void CS16_VtProbeHit(int i, Address pThis)
-{
-    if (i < 0 || i >= CS16_VT_SLOTS)
-        return;
-    g_iVtProbeHits[i]++;
-    g_iVtProbeTicks[i] = GetGameTickCount();
-
-    if (pThis == Address_Null)
-        return;
-    Address pMv = view_as<Address>(LoadFromAddress(pThis + view_as<Address>(8), NumberType_Int32));
-    if (pMv == Address_Null)
-        return;
-
-    float vx = CS16_LoadF(pMv, 0x40), vy = CS16_LoadF(pMv, 0x44), vz = CS16_LoadF(pMv, 0x48);
-    LogToFile("cs16_trace.log", "VTPROBE slot=0x%X n=%d tk=%d vh=%.1f v=%.1f,%.1f,%.1f org=%.2f,%.2f,%.2f mv3c=%.0f",
-              g_iVtProbeSlotOff[i], g_iVtProbeHits[i], g_iVtProbeTicks[i],
-              SquareRoot(vx * vx + vy * vy), vx, vy, vz,
-              CS16_LoadF(pMv, 0x9C), CS16_LoadF(pMv, 0xA0), CS16_LoadF(pMv, 0xA4),
-              CS16_LoadF(pMv, 0x3C));
-}
-
-public MRESReturn CS16_Vt0(Address pThis)  { CS16_VtProbeHit(0,  pThis); return MRES_Ignored; }
-public MRESReturn CS16_Vt1(Address pThis)  { CS16_VtProbeHit(1,  pThis); return MRES_Ignored; }
-public MRESReturn CS16_Vt2(Address pThis)  { CS16_VtProbeHit(2,  pThis); return MRES_Ignored; }
-public MRESReturn CS16_Vt3(Address pThis)  { CS16_VtProbeHit(3,  pThis); return MRES_Ignored; }
-public MRESReturn CS16_Vt4(Address pThis)  { CS16_VtProbeHit(4,  pThis); return MRES_Ignored; }
-public MRESReturn CS16_Vt5(Address pThis)  { CS16_VtProbeHit(5,  pThis); return MRES_Ignored; }
-public MRESReturn CS16_Vt6(Address pThis)  { CS16_VtProbeHit(6,  pThis); return MRES_Ignored; }
-public MRESReturn CS16_Vt7(Address pThis)  { CS16_VtProbeHit(7,  pThis); return MRES_Ignored; }
-public MRESReturn CS16_Vt8(Address pThis)  { CS16_VtProbeHit(8,  pThis); return MRES_Ignored; }
-public MRESReturn CS16_Vt9(Address pThis)  { CS16_VtProbeHit(9,  pThis); return MRES_Ignored; }
-public MRESReturn CS16_Vt10(Address pThis) { CS16_VtProbeHit(10, pThis); return MRES_Ignored; }
-public MRESReturn CS16_Vt11(Address pThis) { CS16_VtProbeHit(11, pThis); return MRES_Ignored; }
-
-/** Install the 12 probes.  Called from a frame callback, never from inside a
- * detour: creating a detour while another one is running is asking for a hang. */
-void CS16_VtProbeInstall()
-{
-    g_bVtProbePending = false;
-    if (g_bVtProbeInstalled || g_pVtProbeBase == Address_Null)
-        return;
-
-    for (int i = 0; i < CS16_VT_SLOTS; i++)
-    {
-        int off = g_iVtProbeSlotOff[i];
-        if (off == 0xC0)
-        {
-            /* already hooked by this module; a second detour there never fires */
-            g_adVtProbeTarget[i] = Address_Null;
-            continue;
-        }
-
-        Address target = view_as<Address>(LoadFromAddress(g_pVtProbeBase + view_as<Address>(off), NumberType_Int32));
-        if (target == Address_Null)
-        {
-            g_adVtProbeTarget[i] = Address_Null;
-            continue;
-        }
-
-        /* Two slots may share one function (thunks/stubs).  Hook it once: the
-         * second detour on the same address would install and never fire, which
-         * is exactly the confusion this probe exists to end. */
-        bool dup = false;
-        for (int k = 0; k < i; k++)
-        {
-            if (g_adVtProbeTarget[k] == target)
-            {
-                dup = true;
-                LogToFile("cs16_trace.log", "VTPROBE slot=0x%X dup of slot=0x%X target=%d (not hooked)",
-                          off, g_iVtProbeSlotOff[k], target);
-                break;
-            }
-        }
-        g_adVtProbeTarget[i] = target;
-        if (dup)
-            continue;
-
-        g_hVtProbe[i] = DHookCreateDetour(target, CallConv_THISCALL, ReturnType_Void, ThisPointer_Address);
-        bool ok = false;
-        switch (i)
-        {
-            case 0: { ok = DHookEnableDetour(g_hVtProbe[i], true, CS16_Vt0); break; }
-            case 1: { ok = DHookEnableDetour(g_hVtProbe[i], true, CS16_Vt1); break; }
-            case 2: { ok = DHookEnableDetour(g_hVtProbe[i], true, CS16_Vt2); break; }
-            case 3: { ok = DHookEnableDetour(g_hVtProbe[i], true, CS16_Vt3); break; }
-            case 4: { ok = DHookEnableDetour(g_hVtProbe[i], true, CS16_Vt4); break; }
-            case 5: { ok = DHookEnableDetour(g_hVtProbe[i], true, CS16_Vt5); break; }
-            case 6: { ok = DHookEnableDetour(g_hVtProbe[i], true, CS16_Vt6); break; }
-            case 7: { ok = DHookEnableDetour(g_hVtProbe[i], true, CS16_Vt7); break; }
-            case 8: { ok = DHookEnableDetour(g_hVtProbe[i], true, CS16_Vt8); break; }
-            case 9: { ok = DHookEnableDetour(g_hVtProbe[i], true, CS16_Vt9); break; }
-            case 10: { ok = DHookEnableDetour(g_hVtProbe[i], true, CS16_Vt10); break; }
-            case 11: { ok = DHookEnableDetour(g_hVtProbe[i], true, CS16_Vt11); break; }
-        }
-        LogToFile("cs16_trace.log", "VTPROBE install slot=0x%X target=%d ok=%d", off, target, ok ? 1 : 0);
-        if (!ok)
-            g_hVtProbe[i] = null;
-    }
-
-    g_bVtProbeInstalled = true;
-    LogMessage("vtprobe: per-slot probes installed (cs16movement_vt_probe); inspect VTPROBE lines in cs16_trace.log");
-}
-
-/** Frame callback: installs outside the detour context. */
-public void CS16_VtProbeFrame(any data)
-{
-    CS16_VtProbeInstall();
-}
 
 /**
  * P1-13 (docs\41 section 5): the teardown this module never had.
@@ -2671,35 +2165,6 @@ void CS16_ShutdownHooks()
      * that was already there" and save as its own restore point). */
     CS16_JumpHeightApply(false);
 
-    int probes = 0;
-    for (int i = 0; i < CS16_VT_SLOTS; i++)
-    {
-        if (g_hVtProbe[i] == null)
-            continue;
-        /* DHookDisableDetour needs the exact callback the detour was enabled with,
-         * so this switch mirrors the install switch one for one. */
-        switch (i)
-        {
-            case 0:  { DHookDisableDetour(g_hVtProbe[i], true, CS16_Vt0);  break; }
-            case 1:  { DHookDisableDetour(g_hVtProbe[i], true, CS16_Vt1);  break; }
-            case 2:  { DHookDisableDetour(g_hVtProbe[i], true, CS16_Vt2);  break; }
-            case 3:  { DHookDisableDetour(g_hVtProbe[i], true, CS16_Vt3);  break; }
-            case 4:  { DHookDisableDetour(g_hVtProbe[i], true, CS16_Vt4);  break; }
-            case 5:  { DHookDisableDetour(g_hVtProbe[i], true, CS16_Vt5);  break; }
-            case 6:  { DHookDisableDetour(g_hVtProbe[i], true, CS16_Vt6);  break; }
-            case 7:  { DHookDisableDetour(g_hVtProbe[i], true, CS16_Vt7);  break; }
-            case 8:  { DHookDisableDetour(g_hVtProbe[i], true, CS16_Vt8);  break; }
-            case 9:  { DHookDisableDetour(g_hVtProbe[i], true, CS16_Vt9);  break; }
-            case 10: { DHookDisableDetour(g_hVtProbe[i], true, CS16_Vt10); break; }
-            case 11: { DHookDisableDetour(g_hVtProbe[i], true, CS16_Vt11); break; }
-        }
-        g_hVtProbe[i] = null;
-        g_adVtProbeTarget[i] = Address_Null;
-        probes++;
-    }
-    g_bVtProbeInstalled = false;
-    g_bVtProbePending = false;
-    g_pVtProbeBase = Address_Null;
 
     int detours = 0;
     if (g_hCS16JumpDetour != null)
@@ -2719,24 +2184,15 @@ void CS16_ShutdownHooks()
      * and the SM log sink is not reliable that late (measured: a LogMessage here was
      * silently dropped while the sibling CS2M_OnPluginEnd PrintToServer lines came
      * through). The console is what an operator reads during a reload anyway. */
-    PrintToServer("[CS2Unified] CS16-SHUTDOWN detours=%d probes=%d (jump=%d walk=%d vt=%d)",
-                  detours, probes,
+    PrintToServer("[CS2Unified] CS16-SHUTDOWN detours=%d (jump=%d walk=%d)",
+                  detours,
                   (g_hCS16JumpDetour == null) ? 1 : 0,
-                  (g_hCS16FricDetour == null) ? 1 : 0,
-                  (g_bVtProbeInstalled == false) ? 1 : 0);
+                  (g_hCS16FricDetour == null) ? 1 : 0);
 }
 
 
 public MRESReturn CS16_OnFrictionPre(Address pThis)
 {
-    g_iCS16FricSeen++;
-
-    /* P-A (docs\62 §三) runs whatever cs16movement_vel_hook says: the question
-     * is whether the move's VERTICAL fields are consumed at this write point,
-     * which is independent of whether the horizontal delivery is on.  No-op
-     * (one ConVar read) unless cs16movement_mv_lift is set. */
-    CS16_MvLiftTick(pThis);
-
     if (g_cvCS16VelHook == null || !GetConVarBool(g_cvCS16VelHook))
         return MRES_Ignored;
 
@@ -2748,30 +2204,6 @@ public MRESReturn CS16_OnFrictionPre(Address pThis)
      * Friction: [this+4] = player, [this+8] = CMoveData. */
     if (pThis == Address_Null)
         return MRES_Ignored;
-    g_iCS16FricThis++;
-
-    /* Per-slot probe bootstrap (docs\31 §8.7f.2): capture the movement object's
-     * vtable here, install on the next frame (never from inside a detour). */
-    if (g_cvCS16VtProbe != null && GetConVarBool(g_cvCS16VtProbe)
-        && !g_bVtProbeInstalled && !g_bVtProbePending)
-    {
-        static int s_iVtProbeBootstrapLog = 0;
-        if (s_iVtProbeBootstrapLog < 3)
-        {
-            LogToFile("cs16_trace.log", "VTPROBE base pThis=%d d0=%d d4=%d d8=%d",
-                      pThis,
-                      LoadFromAddress(pThis, NumberType_Int32),
-                      LoadFromAddress(pThis + view_as<Address>(4), NumberType_Int32),
-                      LoadFromAddress(pThis + view_as<Address>(8), NumberType_Int32));
-            s_iVtProbeBootstrapLog++;
-        }
-        g_pVtProbeBase = view_as<Address>(LoadFromAddress(pThis, NumberType_Int32));
-        if (g_pVtProbeBase != Address_Null)
-        {
-            g_bVtProbePending = true;
-            RequestFrame(CS16_VtProbeFrame);
-        }
-    }
 
     Address pPlayer = view_as<Address>(LoadFromAddress(pThis + view_as<Address>(4), NumberType_Int32));
     Address pMv     = view_as<Address>(LoadFromAddress(pThis + view_as<Address>(8), NumberType_Int32));
@@ -2781,11 +2213,9 @@ public MRESReturn CS16_OnFrictionPre(Address pThis)
     int client = CS16_ClientFromPlayerAddress(pPlayer);
     if (client > 0)
     {
-        g_iCS16FricCli++;
         /* Q1 (docs\39): one entry per engine step for THIS client.  Counted before
          * the model gate on purpose -- the question is how often the engine calls
          * this, not how often we then act on it. */
-        g_iCS16PreCalls[client]++;
     }
     if (client < 1 || client > MaxClients)
         return MRES_Ignored;
@@ -2824,7 +2254,7 @@ public MRESReturn CS16_OnFrictionPre(Address pThis)
         if (dsp > 0.0 && dsp <= pvCeil && dsp > g_fCS16PosPeak[client])
             g_fCS16PosPeak[client] = dsp;
 
-        /* Only MOTION is a sample: a teleport (sm_cs16_setpos), a respawn or a
+        /* Only MOTION is a sample: a teleport, a respawn or a
          * level start moves the player far more than one tick of running can. */
         float limit = g_fCS16VelWrote[client] * 4.0 + 50.0;
         if (g_fCS16VelWrote[client] > 20.0 && dsp > 0.0 && dsp <= limit)
@@ -2841,7 +2271,6 @@ public MRESReturn CS16_OnFrictionPre(Address pThis)
                  * per-tick noise from a step, a landing or a wall. */
                 g_fCS16VelQ[client] = prev + 0.25 * (q - prev);
                 g_fCS16VelDsp[client] = dsp;
-                g_iCS16VelServoTicks++;
             }
         }
     }
@@ -2872,57 +2301,6 @@ public MRESReturn CS16_OnFrictionPre(Address pThis)
     }
 
     float gain = 1.0;
-    if (g_cvCS16VelServo != null && GetConVarBool(g_cvCS16VelServo))
-    {
-        float q = g_fCS16VelQ[client];
-        if (q <= 0.0)
-            q = 1.0;
-        gain = 1.0 / q;
-        /* A runaway gain turns a bad sample into a rocket: clamped, and the next
-         * tick's sample walks it back. */
-        if (gain < 0.4)
-            gain = 0.4;
-        if (gain > 2.5)
-            gain = 2.5;
-    }
-    else if (g_cvCS16VelGain != null)
-    {
-        gain = GetConVarFloat(g_cvCS16VelGain);
-    }
-    if (gain < 0.05)
-        gain = 0.05;
-
-    /* CLAMP EPISODES (docs\31 搂8.7f).  Once the servo has settled, a persistent
-     * gap between what the model asked for and what the player actually got is
-     * not a factor that can be inverted -- it is the engine holding the speed at
-     * its own licence (measured 2026-12-09: model 250, wrote 275 at gain 1.25,
-     * realised 220).  Counting the episode keeps the instrument honest: a
-     * sat>0 reading says "the model wants more than this channel can buy",
-     * which is a finding about the engine, not a tuning failure. */
-    float modelH = SquareRoot(g_fCS16LastVel[client][0] * g_fCS16LastVel[client][0]
-                            + g_fCS16LastVel[client][1] * g_fCS16LastVel[client][1]);
-    if (g_cvCS16VelServo != null && GetConVarBool(g_cvCS16VelServo)
-        && g_iCS16VelServoTicks > 16 && g_fCS16VelDsp[client] > 1.0 && modelH > 1.0)
-    {
-        /* SHORTFALL only.  Since the speed licence went in, the raw delivery
-         * deliberately OVERSHOOTS (250 asked, 257 realised) and the servo trims
-         * it; counting an overshoot as a clamp episode made sat= fire on the
-         * healthy case (measured 2026-12-09 21:50). */
-        if (modelH - g_fCS16VelDsp[client] > 3.0)
-        {
-            g_iCS16VelMissRun[client]++;
-            if (g_iCS16VelMissRun[client] == 16)
-                g_iCS16VelSat++;
-        }
-        else
-        {
-            g_iCS16VelMissRun[client] = 0;
-        }
-    }
-    else
-    {
-        g_iCS16VelMissRun[client] = 0;
-    }
 
     /* Horizontal only.  The vertical component stays engine-owned (gravity, the
      * jump impulse) and K4/K8 are judged on it -- scaling it would contaminate
@@ -2948,7 +2326,6 @@ public MRESReturn CS16_OnFrictionPre(Address pThis)
     {
         srcX = g_fCS16Want[client][0];
         srcY = g_fCS16Want[client][1];
-        g_iCS16PreFreshWrites++;
     }
 
     float vx = srcX * gain;
@@ -2959,53 +2336,6 @@ public MRESReturn CS16_OnFrictionPre(Address pThis)
     /* mv+0x48 is deliberately NOT written: the vertical belongs to the engine
      * (see the note above).  kz tdt is the instrument that would catch it if a
      * future change starts moving the flight time again. */
-    g_fCS16VelGainCur[client] = gain;
-    g_fCS16VelWrote[client] = SquareRoot(vx * vx + vy * vy);
-    g_iCS16FricWrites++;
 
-    if (g_cvCS16Debug != null && GetConVarBool(g_cvCS16Debug) && (g_iCS16FricWrites & 7) == 0)
-    {
-        /* pmax/mmx are read at ENTRY, i.e. before this tick's writes: they say
-         * whether last tick's licence survived the engine's own re-derivation
-         * (2026-12-09: the velocity saturated at 220 while player+0x1FFC was
-         * written 320, so this is the reading that tells the two apart). */
-        /* One-shot vtable dump (docs\31 §8.7f).  Which function actually moves
-         * the player is not answerable by guessing callers: 0x100F4950 and
-         * 0x100FB550 were both installed and both stayed silent, because neither
-         * runs per tick.  The player's own vtable is the authority -- dumping it
-         * once lets the 0x100F.... candidates with "writes mv+0x40" be matched
-         * against the slot the engine really calls.
-         */
-        static bool g_bVtDumped = false;
-        if (!g_bVtDumped)
-        {
-            g_bVtDumped = true;
-            Address pVt = view_as<Address>(LoadFromAddress(pPlayer, NumberType_Int32));
-            char buf[1024];
-            buf[0] = '\0';
-            for (int s = 0; s < 96; s++)
-            {
-                int entry = LoadFromAddress(pVt + view_as<Address>(4 * s), NumberType_Int32);
-                char one[16];
-                Format(one, sizeof(one), "%s%08X", (s == 0) ? "" : ",", entry);
-                StrCat(buf, sizeof(buf), one);
-            }
-            LogToFile("cs16_trace.log", "VT player=%d vtable=%d entries=%s", client, pVt, buf);
-        }
-
-        /* mv+0x2C..34 is the move vector: its length is the wishspeed the
-         * engine will use, and the reported clamp tracked maxspeed only while a
-         * module was rewriting the vector.  Printed here because "the engine
-         * clamps velocity to wishspeed" and "the engine re-derives maxspeed" are
-         * indistinguishable without it (docs\31 §8.7f). */
-        float wx = CS16_LoadF(pMv, 0x2C), wy = CS16_LoadF(pMv, 0x30), wz = CS16_LoadF(pMv, 0x34);
-        LogToFile("cs16_trace.log", "VELH client=%d tk=%d model=%.1f wrote=%.1f gain=%.3f q=%.3f dsp=%.1f wish=%.1f emax=%.0f pmax=%.0f mmx=%.0f sat=%d",
-                  client, GetGameTickCount(), modelH,
-                  g_fCS16VelWrote[client], gain, g_fCS16VelQ[client], g_fCS16VelDsp[client],
-                  SquareRoot(wx * wx + wy * wy + wz * wz), emax,
-                  CS16_LoadF(pPlayer, 0x1FFC),
-                  CS16_LoadF(pMv, 0x3C),
-                  g_iCS16VelSat);
-    }
     return MRES_Ignored;
 }

@@ -23,8 +23,7 @@
  *       offset = (ballistics_scale / recoil_scale) * punch
  *
  *   which is zero when the punch is zero, tracks the camera at every instant, and
- *   needs neither the row, the wrap, the curve nor a dt estimate.  The counter is
- *   kept for the M6 log lines only.
+ *   needs neither the row, the wrap, the curve nor a dt estimate.
  *
  * SCOPE / SAFETY
  *   - both axes by default since TR-49 / 0.5.4-m8: pitch (TV-34) and yaw (TV-36,
@@ -53,15 +52,11 @@ bool  g_bBallSeen[MAXPLAYERS + 1];
 int   g_iBallMode = CS2F_BALLISTICS_MODE_OFF;
 float g_fBallScale = 1.0;
 bool  g_bBallYaw = false;
-bool  g_bBallLog = false;
 
 /* TV-75: the cmd offset may use the SAME curve pre-emphasis as the camera write, so the
    visible crosshair and the impacts move together (the demo showed the client camera =
    the punch only, so the visible mismatch is punch - offset; matching both removes it). */
 bool  g_bBallCurve = false;
-float g_fBallCurveK = 0.5;
-float g_fBallCurveR = 20.0;
-float g_fBallCurveMin = 2.0;
 float g_fBallLastShot[MAXPLAYERS + 1];
 
 /* TR-53: same ammo-independent source as MOD-3.  sv_infinite_ammo pins m_iClip1, so
@@ -124,12 +119,9 @@ void CS2F_BallisticsResetClient(int client)
     g_fBallLastShot[client] = 0.0;
     g_iBallFired[client] = 0;
 }
-void CS2F_BallisticsConfigureCurve(bool on, float k, float r, float floorMag)
+void CS2F_BallisticsConfigureCurve(bool on)
 {
     g_bBallCurve = on;
-    g_fBallCurveK = (k > 0.0) ? k : 0.5;
-    g_fBallCurveR = (r >= 0.0) ? r : 20.0;
-    g_fBallCurveMin = (floorMag > 0.0) ? floorMag : 2.0;
 }
 
 bool CS2F_BallisticsCurveEnabled()
@@ -137,7 +129,7 @@ bool CS2F_BallisticsCurveEnabled()
     return g_bBallCurve;
 }
 
-void CS2F_BallisticsConfigure(int mode, float scale, bool yaw, bool logOn)
+void CS2F_BallisticsConfigure(int mode, float scale, bool yaw)
 {
     g_iBallMode = (mode == CS2F_BALLISTICS_MODE_ON) ? CS2F_BALLISTICS_MODE_ON : CS2F_BALLISTICS_MODE_OFF;
     /* D-046: a NEGATIVE scale is the bullet-correction channel.  The bullet already
@@ -148,7 +140,6 @@ void CS2F_BallisticsConfigure(int mode, float scale, bool yaw, bool logOn)
        rejected (a 0.0 scale would be a silent pass-through). */
     g_fBallScale = (scale != 0.0) ? scale : 1.0;
     g_bBallYaw = yaw;
-    g_bBallLog = logOn;
 }
 
 int CS2F_BallisticsMode()
@@ -164,11 +155,6 @@ float CS2F_BallisticsScaleValue()
 bool CS2F_BallisticsYawEnabled()
 {
     return g_bBallYaw;
-}
-
-bool CS2F_BallisticsLogEnabled()
-{
-    return g_bBallLog;
 }
 
 /* ---- runtime path -------------------------------------------------------- */
@@ -284,19 +270,6 @@ bool CS2F_BallisticsOnRunCmd(int client, int &buttons, float angles[3])
         for (int i = 0; i < fired; i++)
         {
             g_iBallShots[client]++;
-            if (g_bBallLog)
-            {
-                int rowLogged = CS2F_BallisticsPendingRow(g_iBallShots[client] - 1);
-                rowLogged = CS2F_PunchRowWrap(rowLogged, count, CS2F_ConfigPunchCycle(id),
-                                              CS2F_RecoilWrapEnabled());
-                float lp, ly, lvp, lvy;
-                if (CS2F_ConfigGetPunch(id, rowLogged, lp, ly, lvp, lvy))
-                {
-                    LogBallistics("M6-SHOT client=%d weapon=%s tick=%d shot=%d row=%d tx=%.6f ty=%.6f raw_pitch=%.6f raw_yaw=%.6f",
-                                  client, cls, GetGameTickCount(), g_iBallShots[client], rowLogged,
-                                  lp, ly, angles[0], angles[1]);
-                }
-            }
         }
     }
     g_iBallLastClip[client] = clip;
@@ -361,74 +334,6 @@ bool CS2F_BallisticsOnRunCmd(int client, int &buttons, float angles[3])
     if (viewOnly || g_bBallYaw)
         angles[1] += offY;
 
-    if (g_bBallLog)
-    {
-        int rowLogged = CS2F_BallisticsPendingRow(g_iBallShots[client]);
-        rowLogged = CS2F_PunchRowWrap(rowLogged, count, CS2F_ConfigPunchCycle(id),
-                                      CS2F_RecoilWrapEnabled());
-        LogBallistics("M6-APPLY client=%d weapon=%s tick=%d shot=%d row=%d punch=(%.4f,%.4f) off=(%.4f,%.4f) k=%.4f viewonly=%d legacy_curve=(%.2f,%.1f,%.1f)",
-                      client, cls, GetGameTickCount(), g_iBallShots[client], rowLogged,
-                      punch[0], punch[1], offP, offY, g_fBallScale / camScale,
-                      viewOnly ? 1 : 0,
-                      g_fBallCurveK, g_fBallCurveR, g_fBallCurveMin);
-    }
     g_fBallLastShot[client] = GetGameTime();
     return true;
-}
-
-/* ---- deterministic self-test -------------------------------------------- */
-
-int CS2F_BallisticsSelfTest(char[] report, int maxlen)
-{
-    int checks = 0;
-    int fails = 0;
-    char detail[256];
-    detail[0] = '\0';
-
-    checks++;
-    if (CS2F_BallisticsPendingRow(0) != 0 || CS2F_BallisticsPendingRow(5) != 5)
-    {
-        fails++;
-        StrCat(detail, sizeof(detail), "row_pending ");
-    }
-
-    checks++;
-    if (!CS2F_BallisticsShouldApply(0, 30) || !CS2F_BallisticsShouldApply(29, 30))
-    {
-        fails++;
-        StrCat(detail, sizeof(detail), "row_in_range ");
-    }
-
-    checks++;
-    if (CS2F_BallisticsShouldApply(30, 30) || CS2F_BallisticsShouldApply(-1, 30))
-    {
-        fails++;
-        StrCat(detail, sizeof(detail), "row_out_of_range ");
-    }
-
-    checks++;
-    if (CS2F_BallisticsShouldApply(0, 0))
-    {
-        fails++;
-        StrCat(detail, sizeof(detail), "empty_table ");
-    }
-
-    checks++;
-    if (FloatAbs(CS2F_BallisticsScaled(-0.5, 0.5) + 0.25) > 1.0e-6)
-    {
-        fails++;
-        StrCat(detail, sizeof(detail), "scale ");
-    }
-
-    Format(report, maxlen, "BALLISTICSTEST %s checks=%d fails=%d %s",
-           (fails == 0) ? "PASS" : "FAIL", checks, fails, detail);
-    return fails;
-}
-
-void LogBallistics(const char[] fmt, any ...)
-{
-    char msg[512];
-    VFormat(msg, sizeof(msg), fmt, 2);
-    PrintToServer("[CS2Feel] %s", msg);
-    LogToFileEx("cs2feel_m6.log", "%s", msg);
 }

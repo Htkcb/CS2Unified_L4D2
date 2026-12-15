@@ -14,7 +14,6 @@
  * cs2movement.sp's CreateNative calls exactly -- both halves are
  * rendered from the same table row, so a rename cannot reach one without the other. */
 native bool CS2M_CheckParamsReady();
-native int CS2M_Cmd_SelfTest(int client, int args);
 native bool CS2M_MoveApplyGlobal();
 native void CS2M_MoveCheckSlideReadiness(const char[] where);
 native bool CS2M_MoveLicenceEnabled();
@@ -27,10 +26,6 @@ native bool CS2M_WeaponSpeedLookup(const char[] cls, float &speed);
 native Action CS2M_OnPlayerRunCmd(int client, int &buttons, int &impulse, float vel[3],
                                   float angles[3], int &weapon, int &subtype, int &cmdnum,
                                   int &tickcount, int &seed, int mouse[2]);
-native bool CS16_ModelAvailable();
-native void CS16_ModelName(int model, char[] buf, int maxlen);
-native int CS16_ModelOf(int client);
-native bool CS16_ModelSwitch(int client, int want, bool persist);
 native Action CS16_OnRunCmd(int client, int &buttons, float vel[3], float angles[3]);
 native void CS16_PrintStatus(int client);
 native bool CS16_ReloadWeaponTable();

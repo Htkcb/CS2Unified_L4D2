@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 """check_site.py -- offline proof that the patch site is unique and correct.
 
 Scans client.dll exactly like the DLL does at runtime (`FindSite` in

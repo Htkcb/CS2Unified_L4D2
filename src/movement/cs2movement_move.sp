@@ -543,9 +543,6 @@ stock void CS2M_MoveApplyPlayerSpeed(int client, int buttons)
 
     g_fMoveLastAppliedSpeed[client] = actual;
     g_bMoveHasAppliedSpeed[client] = true;
-
-    if (CS2M_CvBool("cs2movement_debug"))
-        PrintToServer("[CS2Movement] SPEED-WRITE client=%d target=%.3f actual=%.3f", client, target, actual);
 }
 
 /* ------------------------------------------------------------------------- *
@@ -599,7 +596,6 @@ int   g_iEngineSpeedSkipReason[32];
 
 float g_fEngineSpeedTarget[MAXPLAYERS + 1];
 float g_fEngineSpeedTick[MAXPLAYERS + 1];
-float g_fEngineSpeedDiag[MAXPLAYERS + 1];
 float g_fEngineSpeedMfsBefore[MAXPLAYERS + 1];
 bool  g_bEngineSpeedPropKnown[MAXPLAYERS + 1];
 bool  g_bEngineSpeedHasProp[MAXPLAYERS + 1];
@@ -878,7 +874,7 @@ public MRESReturn CS2M_MoveOnEngineSetupMove(Address pThis, DHookParam hParams)
      *
      * Narrowing the loop to `self` is NOT the same set as the old sweep, and the
      * difference is observable: with four clients online the per-slot diagnostic
-     * (cs2movement_debug 1, ENGINE-RC) showed slots 2 and 4 sitting at
+     * (verbose logging on, ENGINE-RC) showed slots 2 and 4 sitting at
      * mfs_after=85 -- their weapon speed -- while slots 1 and 3 were at the 240.0
      * ceiling. The full-sweep control arm, built from the same tree with only this
      * loop widened, put all four at 240.0. So two clients never get written by
@@ -926,20 +922,6 @@ public MRESReturn CS2M_MoveOnEngineSetupMove(Address pThis, DHookParam hParams)
         {
             g_fEngineSpeedTick[i] = now;
             float computed = CS2M_MoveEngineTarget(i);
-
-            if (g_fEngineSpeedTarget[i] != computed &&
-                CS2M_CvBool("cs2movement_debug"))
-            {
-                char cls[64];
-                cls[0] = '\0';
-                int wpn = GetEntPropEnt(i, Prop_Send, "m_hActiveWeapon");
-                if (wpn > 0 && IsValidEntity(wpn))
-                    GetEdictClassname(wpn, cls, sizeof(cls));
-                PrintToServer("[CS2Movement] ENGINE-TARGET client=%d target=%.1f duck=%d weapon=%s",
-                              i, computed,
-                              (GetEntityFlags(i) & FL_DUCKING) ? 1 : 0, cls);
-            }
-
             g_fEngineSpeedTarget[i] = computed;
         }
 
@@ -975,52 +957,7 @@ public MRESReturn CS2M_MoveOnEngineSetupMove(Address pThis, DHookParam hParams)
 
         if (target > 0.0)
         {
-            /* P1-2 acceptance (docs/45 section 2.5): which slot receives which value,
-             * recorded at the write, throttled to once per 2 s per slot. Only fires
-             * when a licence is in force, so a normal server never sees it. */
-            static float s_fLicLast[MAXPLAYERS + 1];
-            if (CS2M_MoveLicenceEnabled() && g_flSpeedLicence[i] > 0.0
-                && CS2M_CvBool("cs2movement_debug")
-                && (now - s_fLicLast[i]) >= 2.0)
-            {
-                s_fLicLast[i] = now;
-                PrintToServer("[CS2Movement] LICENCE-WRITE slot=%d value=%.1f engine_target=%.1f",
-                              i, target, g_fEngineSpeedTarget[i]);
-            }
             CS2M_MoveSetMaxspeed(i, target);
-        }
-    }
-
-    /* Post-write diagnostic: the engine writes its own value earlier in the
-     * tick, so the interesting question is whether OUR value survives at hook
-     * exit. One line per slot every 2 s. */
-    if (CS2M_CvBool("cs2movement_debug"))
-    {
-        for (int d = 1; d <= MaxClients; d++)
-        {
-            /* L4DToolZ raises maxplayers (31 here) well above the number of real
-             * slots.  A slot without a client has no edict, and GetEntityFlags()
-             * on it raises "Entity -1 (N) is invalid" once every 2 s per empty
-             * slot (found by the 2026-10-28 soak, with cs2movement_debug 1). */
-            if (!IsClientInGame(d))
-                continue;
-
-            if (g_fEngineSpeedDiag[d] != 0.0 && (now - g_fEngineSpeedDiag[d]) < 2.0)
-                continue;
-            g_fEngineSpeedDiag[d] = now;
-
-            float mfs = -1.0;
-            if (IsClientInGame(d) && HasEntProp(d, Prop_Data, "m_flMaxspeed"))
-                mfs = GetEntPropFloat(d, Prop_Data, "m_flMaxspeed");
-
-            float vxy = -1.0;
-            float v[3];
-            if (IsClientInGame(d) && GetEntPropVector(d, Prop_Data, "m_vecVelocity", v))
-                vxy = SquareRoot(v[0] * v[0] + v[1] * v[1]);
-
-            PrintToServer("[CS2Movement] ENGINE-RC slot=%d ingame=%d alive=%d fake=%d target=%.1f vxy=%.1f duck=%d mfs_before=%.1f mfs_after=%.1f",
-                          d, IsClientInGame(d) ? 1 : 0, IsPlayerAlive(d) ? 1 : 0,
-                          IsFakeClient(d) ? 1 : 0, g_fEngineSpeedTarget[d], vxy, (GetEntityFlags(d) & FL_DUCKING) ? 1 : 0, g_fEngineSpeedMfsBefore[d], mfs);
         }
     }
 
@@ -1042,7 +979,7 @@ public MRESReturn CS2M_MoveOnEngineSetupMove(Address pThis, DHookParam hParams)
  *       mv+0x38 = min(mv+0x38, mv+0x3C), multiplies by the
  *       surface factor, and rescales the usercmd move components to mv+0x38.
  *     - WalkMove clamps wishspeed against mv+0x38.
- *   Diagnostic proof (2026-10-29, cs2movement_debug 1):
+ *   Diagnostic proof (2026-10-29, verbose logging on):
  *       CHECK src=1 client=1 duck=0 mv38=215.0 mv3c=215.0 fwd=0.0 mfs=215.0
  *       CHECK src=1 client=1 duck=1 mv38=75.0  mv3c=75.0  fwd=75.0 mfs=215.0
  *   (src=1 is 0x10238C80, the CCS override; the base 0x100F58C0 got 0 hits.)
@@ -1691,28 +1628,6 @@ public MRESReturn CS2M_MoveOnCheckParamsPost(Address pThis)
     g_fDuckLastOrig = orig;
     g_iDuckCapWrites++;
 
-    if (CS2M_CvBool("cs2movement_debug"))
-    {
-        /* Debug-only readback: after the write, what did the engine actually
-         * see for this move (mv+0x38 / mv+0x3C / move length) and what is the
-         * player's velocity at CheckParameters time (the previous tick's end)? */
-        float f2 = CS2M_MoveLoadFloat(fwdA);
-        float s2 = CS2M_MoveLoadFloat(sideA);
-        float u2 = CS2M_MoveLoadFloat(upA);
-        float len2 = SquareRoot(f2 * f2 + s2 * s2 + u2 * u2);
-        float mv3c = CS2M_MoveLoadFloat(mvA + view_as<Address>(0x3C));
-        float mv38 = CS2M_MoveLoadFloat(maxA);
-        /* Raw memory at player+0x1FFC vs the datamap property: if the engine
-         * writes 75 into the field, raw_mfs shows it even when the property
-         * lookup still returns the plugin's value (U1 diagnostic). */
-        float raw_mfs = view_as<float>(LoadFromAddress(view_as<Address>(playerAddr) + view_as<Address>(0x1FFC), NumberType_Int32));
-        float v3[3];
-        GetEntPropVector(client, Prop_Data, "m_vecVelocity", v3);
-        PrintToServer("[CS2Movement] DUCK-CAP client=%d orig=%.2f target=%.2f len=%.2f mv38=%.2f mv3c=%.2f len_after=%.2f raw_mfs=%.2f vel=%.2f,%.2f,%.2f flags=0x%X air=%d",
-                      client, orig, target, len, mv38, mv3c, len2, raw_mfs, v3[0], v3[1], v3[2], GetEntityFlags(client),
-                      airRun ? 1 : 0);
-    }
-
     return MRES_Ignored;
 }
 
@@ -2032,11 +1947,6 @@ stock void CS2M_MoveApplyCrouchSlide(int playerAddr, Address mvA, float pre,
         g_fSlideClientCeil[client] = 0.0;
     }
     CS2M_MoveUpdateClientSlide(false);
-
-    if (CS2M_CvBool("cs2movement_debug"))
-        PrintToServer("[CS2Movement] SLIDE client=%d v0=%.2f t=%.3f ceil=%.2f duck=%.2f k=%.2f",
-                      client, g_fSlideV0[client], g_fSlideElapsed[client], ceilSpeed,
-                      duckTarget, k);
 }
 
 public MRESReturn CS2M_MoveOnFrictionPost(Address pThis)
@@ -2180,14 +2090,7 @@ public MRESReturn CS2M_MoveOnFrictionPost(Address pThis)
     g_fSustainLastPost = post;
     g_fSustainLastFloor = floorSpeed;
     g_fSustainLastGain = gain;
-
-    if (CS2M_CvBool("cs2movement_debug"))
-    {
-        int client = CS2M_MoveClientFromPlayerAddress(view_as<Address>(playerAddr));
-        g_iSustainLastClient = client;
-        PrintToServer("[CS2Movement] SUSTAIN client=%d wish=%.2f pre=%.2f post=%.2f floor=%.2f new=%.2f gain=%.2f sf=%.3f dt=%.5f",
-                      client, wishspeed, pre, post, floorSpeed, newSpeed, gain, sf, dt);
-    }
+    g_iSustainLastClient = CS2M_MoveClientFromPlayerAddress(view_as<Address>(playerAddr));
 
     return MRES_Ignored;
 }
@@ -2237,9 +2140,6 @@ stock void CS2M_MoveOnPlayerJump(int client)
 
     g_fMoveLastJump[client] = GetGameTime();
     g_iMoveJumps[client]++;
-
-    if (CS2M_CvBool("cs2movement_debug"))
-        PrintToServer("[CS2Movement] JUMP client=%d t=%.3f count=%d", client, g_fMoveLastJump[client], g_iMoveJumps[client]);
 }
 
 stock bool CS2M_MoveGetVelocity(int client, float v[3])
@@ -2320,9 +2220,6 @@ stock void CS2M_MoveStage3OnRunCmd(int client, int &buttons, bool &changed,
             buttons &= ~IN_JUMP;
             changed = true;
             g_iJumpBlocked[client]++;
-            if (CS2M_CvBool("cs2movement_debug"))
-                PrintToServer("[CS2Movement] JUMP-BLOCK client=%d dt=%.4f spam=%.4f count=%d",
-                              client, now - g_fLastJumpPress[client], spam, g_iJumpBlocked[client]);
         }
         else
         {
@@ -2393,12 +2290,6 @@ stock void CS2M_MoveStage3OnRunCmd(int client, int &buttons, bool &changed,
     }
 
     g_bJumpHeld[client] = jumpDown;
-
-    if (CS2M_CvBool("cs2movement_debug"))
-        PrintToServer("[CS2Movement] STAGE3 client=%d ground=%d jump=%d v=(%.1f,%.1f,%.1f) blocked=%d window=%d caps=%d landw=%d jumpw=%d",
-                      client, onGround ? 1 : 0, jumpDown ? 1 : 0, v[0], v[1], v[2],
-                      g_iJumpBlocked[client], g_iBhopWindowHits[client], g_iBhopCaps[client],
-                      g_iLandingWrites[client], g_iJumpImpulseWrites[client]);
 }
 
 stock void CS2M_MoveOnPlayerRunCmd(int client, int &buttons, bool &changed)
@@ -2461,21 +2352,6 @@ stock void CS2M_MoveOnPlayerRunCmd(int client, int &buttons, bool &changed)
 
     g_bMoveWasOnGround[client] = onGround;
     g_iMoveLastButtons[client] = buttons;
-
-    if (!CS2M_CvBool("cs2movement_debug"))
-        return;
-
-    float v[3];
-    v[0] = v[1] = v[2] = 0.0;
-    if (!CS2M_MoveGetVelocity(client, v))
-        v[0] = v[1] = v[2] = 0.0;
-
-    float target = CS2M_MoveDesiredMaxSpeed(client, buttons);
-    PrintToServer("[CS2Movement] CMD client=%d v=(%.1f,%.1f,%.1f) |vxy|=%.1f target=%.1f ground=%d duck=%d jumps=%d lands=%d",
-                  client, v[0], v[1], v[2], SquareRoot(v[0] * v[0] + v[1] * v[1]),
-                  target, onGround ? 1 : 0,
-                  (GetEntityFlags(client) & FL_DUCKING) != 0 ? 1 : 0,
-                  g_iMoveJumps[client], g_iMoveLandings[client]);
 }
 
 stock void CS2M_MovePrintCvarLine(int client, const char[] engineName, const char[] targetName)

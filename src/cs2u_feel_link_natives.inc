@@ -17,7 +17,6 @@ native bool CS2F_IsActive();
 native bool CS2F_SignaturesValid();
 native int CS2F_GetWeaponCount();
 native int CS2F_GetMappedCount();
-native int CS2F_GetNativeCount();
 native bool CS2F_VerifySignatures();
 native int CS2F_GetSigOffset();
 native void CS2F_GetSigError(char[] buf, int maxlen);

@@ -1,4 +1,4 @@
-/**
+﻿/**
  * cs2movement.sp -- the movement engine package (movement + the CS 1.6 model).
  *
  * WHY THIS FILE EXISTS
@@ -58,6 +58,7 @@
 #include "movement/cs2movement.sp"
 
 #include "cs16movement_shared.sp"
+#include "cs16movement_bhop_assist.sp"
 #include "cs16movement.sp"
 #include "cs16movement_model.sp"
 #include "cs16movement_physics.sp"
@@ -143,13 +144,12 @@ public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int err_max
      * cs2u_link_marks.inc; this is the registration half. One table, three
      * consumers, so a rename cannot reach one without the other two.
      *
-     * This is also the file where D1 happened: CS2M_Cmd_SelfTest was declared in
+     * This is also the file where D1 happened: one movement native was declared in
      * the link and marked optional in cs2unified.sp, but no CreateNative ever
-     * published it -- the menu's movement-self-test row answered "Native is not
-     * bound" instead of running the test, and nothing failed to compile, because
-     * "declared", "marked" and "registered" were three hand-kept lists.  The
-     * rendered fragment is what makes that omission impossible now: the table row
-     * IS the registration. */
+     * published it -- the menu row answered "Native is not bound" instead of
+     * running, and nothing failed to compile, because "declared", "marked" and
+     * "registered" were three hand-kept lists.  The rendered fragment is what
+     * makes that omission impossible now: the table row IS the registration. */
     CS2M_RegisterLinkNatives();
 
     /* Outside the contract: the instrument and upstream-ABI surface.  These are
@@ -264,9 +264,29 @@ public int Native_CS2M_OnPlayerRunCmd(Handle plugin, int numParams)
     int mouse[2];
     GetNativeArray(11, mouse, 2);
 
+    /* 1.0.75/1.0.77 (player-release): the local-page bhop switches and the
+     * duck-pop half-duck release also work on the cs2 model path.  Only the cs2
+     * model owns this call (cs16 clients are routed to CS16_OnRunCmd by
+     * cs2unified); gate on the cs2 movement enable + a live survivor so a baseline
+     * server is untouched. */
+    bool assistChanged = false;
+    if (client >= 1 && client <= MaxClients && IsClientInGame(client)
+        && GetConVarBool(g_cvCS2MEnable) && CS2M_IsSurvivor(client) && IsPlayerAlive(client))
+    {
+        g_iCS2AssistRawButtons[client] = buttons;   /* 1.0.86: before pop injects IN_JUMP */
+        bool popChanged = CS16_PopAssistCs2(client, buttons);
+        bool bhopChanged = CS16_BhopAssistCs2(client, buttons);
+        assistChanged = popChanged || bhopChanged;
+    }
+    else
+        CS16_BhopAssistReset(client);
+
     Action result = CS2M_OnPlayerRunCmd(client, buttons, impulse, vel, angles,
                                         weapon, subtype, cmdnum, tickcount,
                                         seed, mouse);
+
+    if (assistChanged && result == Plugin_Continue)
+        result = Plugin_Changed;
 
     /* Write every by-reference parameter back.  A wrapper that returns the
      * Action but forgets one of these looks correct from the caller's side --
@@ -387,19 +407,6 @@ public int Native_CS16_ShouldTakeOver(Handle plugin, int numParams)
     return CS16_ShouldTakeOver(GetNativeCell(1)) ? 1 : 0;
 }
 
-public int Native_CS16_ModelAvailable(Handle plugin, int numParams)
-{
-    return CS16_ModelAvailable() ? 1 : 0;
-}
-
-public int Native_CS16_ModelSwitch(Handle plugin, int numParams)
-{
-    int client  = GetNativeCell(1);
-    int want    = GetNativeCell(2);
-    bool persist = GetNativeCell(3) != 0 ? true : false;
-    return CS16_ModelSwitch(client, want, persist) ? 1 : 0;
-}
-
 /* ---- batch 3: the two buffer-out natives (docs/53 section 7.6) -------------
  * Both write into a caller-owned buffer, so both need the same two rules, and
  * the second one is the one that bites:
@@ -413,19 +420,6 @@ public int Native_CS16_ModelSwitch(Handle plugin, int numParams)
  * side's stack for 416 bytes, silently, because SourcePawn cannot know how big
  * the source array was.
  * -------------------------------------------------------------------------- */
-
-public int Native_CS16_ModelName(Handle plugin, int numParams)
-{
-    char buf[32];
-    CS16_ModelName(GetNativeCell(1), buf, sizeof(buf));
-
-    int maxlen = GetNativeCell(3);
-    if (maxlen > view_as<int>(sizeof(buf)))
-        maxlen = view_as<int>(sizeof(buf));
-
-    SetNativeString(2, buf, maxlen);
-    return 0;
-}
 
 public int Native_CS2M_MoveSlideClientStatus(Handle plugin, int numParams)
 {
@@ -485,15 +479,6 @@ public int Native_CS2M_MoveSkipNotSurvivor(Handle plugin, int numParams)
     return CS2M_MoveSkipNotSurvivor();
 }
 
-/* The callback returns Action; the link declares `native int`, so the cell is
- * reinterpreted rather than converted (`view_as<int>`, not `int(...)` -- the
- * same rule the float-returning natives above follow). */
-public int Native_CS2M_Cmd_SelfTest(Handle plugin, int numParams)
-{
-    return view_as<int>(CS2M_Cmd_SelfTest(GetNativeCell(1), GetNativeCell(2)));
-}
-
-
 public int Native_CS2M_CheckParamsReady(Handle plugin, int numParams)
 {
     return CS2M_CheckParamsReady() ? 1 : 0;
@@ -502,11 +487,6 @@ public int Native_CS2M_CheckParamsReady(Handle plugin, int numParams)
 public int Native_CS16_StateOf(Handle plugin, int numParams)
 {
     return CS16_StateOf(GetNativeCell(1));
-}
-
-public int Native_CS16_ModelOf(Handle plugin, int numParams)
-{
-    return CS16_ModelOf(GetNativeCell(1));
 }
 
 /* Float travels through a by-reference cell here, so both directions of the

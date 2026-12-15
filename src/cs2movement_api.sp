@@ -22,7 +22,6 @@
  *                         that costs hours, so it has to stay answerable;
  *   g_iCS16State[i]       the layer table's degraded state: a client stuck in
  *                         FAILSAFE is on native movement against its will;
- *   g_eCS16Model[client]  the menu's model row has to show what is current;
  *   g_mWeaponSpeeds       the per-weapon speed table (read, and written by the
  *                         weapon sub-page, which persists the file itself).
  *
@@ -48,13 +47,6 @@ int CS16_StateOf(int client)
     if (client < 1 || client > MaxClients)
         return -1;
     return g_iCS16State[client];
-}
-
-int CS16_ModelOf(int client)
-{
-    if (client < 1 || client > MaxClients)
-        return -1;
-    return view_as<int>(g_eCS16Model[client]);
 }
 
 /* Lookup with "absent" as a first-class answer, because the management layer has

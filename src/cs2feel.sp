@@ -145,11 +145,6 @@ public int Native_CS2F_GetSigError(Handle plugin, int numParams)
     return 0;
 }
 
-public int Native_CS2F_GetNativeCount(Handle plugin, int numParams)
-{
-    return CS2F_ConfigNativeCount();
-}
-
 public int Native_CS2F_GetSpreadProfile(Handle plugin, int numParams)
 {
     return CS2F_SpreadProfile();

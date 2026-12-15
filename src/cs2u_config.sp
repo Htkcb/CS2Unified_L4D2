@@ -360,6 +360,18 @@ bool CS2U_ValidateSettings(KeyValues kv)
             continue;
         }
 
+        /* 1.0.76 (player-release): cs1.6 was removed from the movement source.
+         * An old file with 2 is migrated to cs2 (1) here, once, with one log line;
+         * CS2U_CommitSettings() stores the migrated value so every later apply/save
+         * sees 1.  Rejecting it would fail the whole settings table. */
+        if (StrEqual(g_sParamCvar[i], "cs2u_movement_source", false)
+            && StrEqual(value, "2", false))
+        {
+            CS2U_Log("SOURCE-MIGRATE cs2u_movement_source 2 -> 1 (cs1.6 source removed in %s)",
+                     CS2U_VERSION);
+            continue;
+        }
+
         float parsed;
         char err[160];
         if (!CS2U_ParamValidate(i, value, parsed, err, sizeof(err)))
@@ -418,6 +430,11 @@ void CS2U_CommitSettings(KeyValues kv, bool settingsOk)
             CS2U_Log("CONFIG-SKIP-MISSING-SENTINEL %s (value from an older build ignored)", g_sParamCvar[i]);
             continue;
         }
+        /* 1.0.76 (player-release): keep the migrated value in the in-memory table
+         * so the next apply/save writes 1 instead of re-migrating 2 forever. */
+        if (StrEqual(g_sParamCvar[i], "cs2u_movement_source", false)
+            && StrEqual(value, "2", false))
+            strcopy(value, sizeof(value), "1");
         strcopy(g_sPersistValue[i], CS2U_VALUE_LEN, value);
         g_bPersistPresent[i] = true;
     }

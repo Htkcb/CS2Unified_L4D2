@@ -12,7 +12,6 @@
 
 void CS2F_RegisterLinkNatives()
 {
-    CreateNative("CS2F_GetNativeCount", Native_CS2F_GetNativeCount);
     CreateNative("CS2F_VerifySignatures", Native_CS2F_VerifySignatures);
     CreateNative("CS2F_GetSigOffset", Native_CS2F_GetSigOffset);
     CreateNative("CS2F_GetSigError", Native_CS2F_GetSigError);

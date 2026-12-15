@@ -142,11 +142,10 @@ float g_fCs16WpnDefault[CS2U_WEAPON_COUNT] = {
 
 float g_fCs16WpnCurrent[CS2U_WEAPON_COUNT];
 
-/* 1.0.50 (docs\65 §十): the two tables are now INDEPENDENT and each page is bound to
- * exactly one of them.  Before this the same page followed the movement source
- * (source==2 -> cs1.6 table), which meant: with cs1.6 selected you could not see or
- * edit the cs2 table at all, and with cs2 selected the cs16 page had no entry.  The
- * owner asked for both, side by side, with the source only deciding WHICH ONE RUNS.
+/* 1.0.50 (docs\65 §十): the two tables are INDEPENDENT and the source only decides
+ * WHICH ONE RUNS.  1.0.74 (player-release): the cs1.6 per-weapon page was removed
+ * with the cs1.6 menu page, so the cs2 table is the only menu page; the cs1.6 table
+ * stays reachable from the console command (sm_cs2u_weapons cs16 ...).
  *
  *   CS2U_WPN_TBL_CS2   configs\cs2movement_weapons.cfg   (nested blocks, read by CS2M_MoveLoadWeaponTable)
  *   CS2U_WPN_TBL_CS16  configs\cs16movement_weapons.cfg  (flat "class" "speed", read by the cs16 package)
@@ -749,11 +748,9 @@ bool CS2U_WeaponHandleInput(int client, const char[] text)
     }
 
     /* Reopen the page the operator was looking at so the new number is visible
-     * without typing !cs2u again. */
-    if (table == CS2U_WPN_TBL_CS16)
-        CS2U_MenuCs16Weapon(client, 0);
-    else
-        CS2U_MenuWeapon(client, 0);
+     * without typing !cs2u again.  (1.0.74 player-release: the cs1.6 weapon page
+     * was a menu display of the removed cs1.6 page; only the cs2 page remains.) */
+    CS2U_MenuWeapon(client, 0);
     return true;
 }
 

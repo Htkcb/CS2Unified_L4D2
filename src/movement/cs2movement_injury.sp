@@ -367,12 +367,7 @@ stock float CS2M_InjuryApply(int client, float speed)
     g_fInjuryLastLimp = limpSpeed;
     g_fInjuryLastMode = float(GetConVarInt(g_cvInjuryMode));
 
-    bool wasLimping = g_bInjuryLimping[client];
     g_bInjuryLimping[client] = true;
-
-    if (!wasLimping && CS2M_CvBool("cs2movement_debug"))
-        PrintToServer("[CS2Movement] INJURY client=%d health=%.1f limp=%.1f mode=%d target=%.1f -> %.1f",
-                      client, health, limpSpeed, GetConVarInt(g_cvInjuryMode), speed, adjusted);
 
     return adjusted;
 }

@@ -1,4 +1,4 @@
-﻿/**
+/**
  * cs2feel_sampling.sp -- additive CS2 ballistics sampler (schema
  * cs2feel.ballistics.v1).  Included by src/cs2feel.sp after the generated feel
  * core, so it sees the config loader and the measured punch table without
@@ -480,15 +480,10 @@ public void CS2F_SamplingStart()
         return;
     g_bSampleTried = true;
 
-    if (CS2F_SampleLoadConfig())
-        LogToFileEx("cs2feel_sampling.log", "SAMPLING-CONFIG-OK profiles=%d", g_iSampleProfileCount);
-    else
-        LogToFileEx("cs2feel_sampling.log", "SAMPLING-CONFIG-FAIL %s", g_sSampleError);
+    CS2F_SampleLoadConfig();
 
     RegAdminCmd("sm_cs2feel_sample", CS2F_Cmd_Sample, ADMFLAG_ROOT,
                 "Print one CS2 ballistics sample row (weapon id or source name)");
-    RegAdminCmd("sm_cs2feel_samplingtest", CS2F_Cmd_SamplingTest, ADMFLAG_ROOT,
-                "Run the CS2 ballistics sampler self-test");
     RegAdminCmd("sm_cs2feel_samplingreload", CS2F_Cmd_SamplingReload, ADMFLAG_CONFIG,
                 "Reload configs/cs2feel/ballistics_sampling.cfg");
 }
@@ -560,148 +555,3 @@ public Action CS2F_Cmd_Sample(int client, int args)
     return Plugin_Handled;
 }
 
-public Action CS2F_Cmd_SamplingTest(int client, int args)
-{
-    char report[1024];
-    CS2F_SampleSelfTest(report, sizeof(report));
-    ReplyToCommand(client, "[CS2Feel] %s", report);
-    LogToFileEx("cs2feel_sampling.log", "%s", report);
-    return Plugin_Handled;
-}
-
-/* ---- deterministic self-test --------------------------------------------- */
-
-int CS2F_SampleSelfTest(char[] report, int maxlen)
-{
-    int checks = 0;
-    int fails = 0;
-    char detail[256];
-    detail[0] = '\0';
-
-    checks++;
-    if (g_iSampleProfileCount != 13)
-    {
-        fails++;
-        Format(detail, sizeof(detail), "profiles=%d ", g_iSampleProfileCount);
-    }
-
-    int ak = CS2F_ConfigWeaponIdBySource("weapon_ak47");
-    checks++;
-    if (ak <= 0)
-    {
-        fails++;
-        StrCat(detail, sizeof(detail), "ak_id ");
-    }
-    else
-    {
-        float p[CS2F_BallisticsProfileField];
-        bool ok = CS2F_SampleGetProfile(ak, p);
-
-        checks++;
-        if (!ok || FloatAbs(p[CS2F_BallisticsProfile_CycleTime] - 0.1) > 1.0e-6 ||
-            FloatAbs(p[CS2F_BallisticsProfile_Rpm] - 600.0) > 1.0e-3)
-        {
-            fails++;
-            StrCat(detail, sizeof(detail), "ak_cadence ");
-        }
-
-        checks++;
-        if (!ok || FloatAbs(p[CS2F_BallisticsProfile_InaccuracyCrouch] - 0.00481) > 1.0e-7 ||
-            FloatAbs(p[CS2F_BallisticsProfile_InaccuracyJump] - 0.14076) > 1.0e-7 ||
-            FloatAbs(p[CS2F_BallisticsProfile_RecoveryTimeStand] - 0.368) > 1.0e-7)
-        {
-            fails++;
-            StrCat(detail, sizeof(detail), "ak_profile ");
-        }
-
-        checks++;
-        if (!ok || CS2F_ConfigPunchCount(ak) != 128 || CS2F_ConfigPunchCycle(ak) != 64)
-        {
-            fails++;
-            StrCat(detail, sizeof(detail), "ak_punch_shape ");
-        }
-
-        float shot[CS2F_BallisticsSampleField];
-        checks++;
-        if (!CS2F_SampleGetShot(ak, 1, true, shot) ||
-            FloatAbs(shot[CS2F_BallisticsSample_FireInterval] - 0.1) > 1.0e-6)
-        {
-            fails++;
-            StrCat(detail, sizeof(detail), "ak_shot1 ");
-        }
-
-        checks++;
-        if (!CS2F_SampleGetShot(ak, 65, true, shot) ||
-            shot[CS2F_BallisticsSample_PunchRow] < 64.0)
-        {
-            fails++;
-            StrCat(detail, sizeof(detail), "ak_wrap ");
-        }
-
-        checks++;
-        if (CS2F_SampleGetShot(ak, 129, false, shot))
-        {
-            fails++;
-            StrCat(detail, sizeof(detail), "ak_nowrap_range ");
-        }
-    }
-
-    int awp = CS2F_ConfigWeaponIdBySource("weapon_awp");
-    checks++;
-    if (awp <= 0)
-    {
-        fails++;
-        StrCat(detail, sizeof(detail), "awp_id ");
-    }
-    else
-    {
-        float ap[CS2F_BallisticsProfileField];
-        checks++;
-        if (!CS2F_SampleGetProfile(awp, ap) ||
-            FloatAbs(ap[CS2F_BallisticsProfile_CycleTime] - 1.455) > 1.0e-6 ||
-            FloatAbs(ap[CS2F_BallisticsProfile_InaccuracyStand] - 0.0808) > 1.0e-7)
-        {
-            fails++;
-            StrCat(detail, sizeof(detail), "awp_profile ");
-        }
-        /* AWP is view-only (1.0.81): the 1.42.0.1 host13 run read
-           PredictableBaseAngle = 0 for all 192 shots while CsViewPunchAngle
-           was non-zero, so the table carries camera kicks marked view_only. */
-        checks++;
-        if (CS2F_ConfigPunchCount(awp) != 64 || !CS2F_ConfigPunchViewOnly(awp))
-        {
-            fails++;
-            StrCat(detail, sizeof(detail), "awp_viewonly_punch ");
-        }
-    }
-
-    checks++;
-    int unmapped = CS2F_ConfigWeaponIdBySource("weapon_famas");
-    float tmp[CS2F_BallisticsProfileField];
-    if (unmapped <= 0 || CS2F_SampleGetProfile(unmapped, tmp))
-    {
-        fails++;
-        StrCat(detail, sizeof(detail), "unmapped_not_loaded ");
-    }
-
-    checks++;
-    float inacc, rec;
-    if (!CS2F_SampleGetCondition(ak, view_as<int>(CS2F_BallisticsCondition_Crouch), inacc, rec) ||
-        FloatAbs(inacc - 0.00481) > 1.0e-7 || FloatAbs(rec - 0.305257) > 1.0e-7)
-    {
-        fails++;
-        StrCat(detail, sizeof(detail), "crouch_condition ");
-    }
-
-    checks++;
-    if (!CS2F_SampleGetCondition(ak, view_as<int>(CS2F_BallisticsCondition_Jump), inacc, rec) ||
-        FloatAbs(inacc - 0.14076) > 1.0e-7 || rec != 0.0)
-    {
-        fails++;
-        StrCat(detail, sizeof(detail), "jump_condition ");
-    }
-
-    Format(report, maxlen, "SAMPLINGTEST %s checks=%d fails=%d profiles=%d %s",
-           (fails == 0) ? "PASS" : "FAIL", checks, fails, g_iSampleProfileCount, detail);
-    return fails;
-}

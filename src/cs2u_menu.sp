@@ -76,7 +76,6 @@ int  g_iRowGroup[CS2U_MENU_MAX_ROWS];
  * exactly as before -- the flag is additive, not a new rule for everyone. */
 bool g_bRowBreak[CS2U_MENU_MAX_ROWS];
 int  g_iRowCount = 0;
-bool g_bMenuDump = false;   /* sm_cs2u_menudump: build pages without a client */
 
 int  g_iPageStart[16];
 int  g_iPageEnd[16];
@@ -116,8 +115,6 @@ void CS2U_BmodeForgetClient(int client)
 
 bool CS2U_MenuClientOk(int client)
 {
-    if (g_bMenuDump && client == 0)
-        return true;
     return client > 0 && IsClientInGame(client);
 }
 
@@ -330,8 +327,8 @@ void CS2U_SetTitle(Menu m, const char[] base, int page)
     /* 1.0.46 (docs\65 §7): the page counter rides on the LAST title line instead of
      * becoming a third one.  Reason is the same measurement the padding removal
      * cites: the panel fits 11 lines (docs\64 ruler C: 2 title + 7 rows + #8 + #9),
-     * so a 3-line title costs exactly one content row.  The cs1.6 page's base is two
-     * lines, so appending "\n第 1/5 页" made it three and the last item fell off.
+     * so a 3-line title costs exactly one content row.  A two-line base plus a
+     * page counter on its own line made three lines and the last item fell off.
      * Keeping the title at most as many lines as its base costs nothing visually. */
     if (g_iPageCount > 1)
         SetMenuTitle(m, "%s  %d/%d", base, page + 1, g_iPageCount);
@@ -349,20 +346,6 @@ bool CS2U_InfoNeedsPage(const char[] info)
 
 void CS2U_MenuEmit(int client, Menu m, int page, const char[] ctx)
 {
-    if (g_bMenuDump)
-    {
-        PrintToServer("[MENU-DUMP] ctx=%s pages=%d rows=%d", ctx, g_iPageCount, g_iRowCount);
-        for (int p = 0; p < g_iPageCount; p++)
-        {
-            PrintToServer("[MENU-DUMP]   page %d/%d rows=%d", p + 1, g_iPageCount,
-                          g_iPageEnd[p] - g_iPageStart[p]);
-            for (int row = g_iPageStart[p]; row < g_iPageEnd[p]; row++)
-                PrintToServer("[MENU-DUMP]     %-24s | %s", g_sRowInfo[row], g_sRowDisp[row]);
-        }
-        delete m;
-        return;
-    }
-
     if (page < 0)
         page = 0;
     if (page >= g_iPageCount)
@@ -454,8 +437,6 @@ bool CS2U_MenuPager(int client, const char[] info)
      * shape (1.0.12). */
     if (StrEqual(parts[1], "weapons"))
         CS2U_MenuWeapon(client, StringToInt(parts[2]));
-    else if (StrEqual(parts[1], "cs16w"))
-        CS2U_MenuCs16Weapon(client, StringToInt(parts[2]));
     else if (StrEqual(parts[1], "env"))
         CS2U_MenuEnv(client, StringToInt(parts[2]));
     else
@@ -469,7 +450,6 @@ void CS2U_MenuByCtx(int client, const char[] ctx, int page)
     if (StrEqual(ctx, "local"))        { CS2U_MenuLocal(client, page);        return; }
     if (StrEqual(ctx, "feel"))         { CS2U_MenuFeel(client, page);         return; }
     if (StrEqual(ctx, "move"))         { CS2U_MenuMove(client, page);         return; }
-    if (StrEqual(ctx, "cs16"))         { CS2U_MenuCs16(client, page);         return; }
     if (StrEqual(ctx, "visual"))       { CS2U_MenuVisual(client, page);       return; }
     if (StrEqual(ctx, "status"))       { CS2U_MenuStatus(client, page);       return; }
     if (StrEqual(ctx, "config"))       { CS2U_MenuConfig(client, page);       return; }
@@ -498,43 +478,6 @@ void CS2U_MenuOpen(int client)
     CS2U_MenuRoot(client, 0);
 }
 
-/* Static acceptance helper: build and print all eight pages without a client.
- * Used by sm_cs2u_menudump; MenuEmit deletes the synthetic Menu in dump mode. */
-void CS2U_MenuDumpAll()
-{
-    g_bMenuDump = true;
-    g_iClientTier[0] = CS2U_TIER_ROOT;
-    strcopy(g_sClientAuthSource[0], sizeof(g_sClientAuthSource[]), "dump");
-    g_bClientAdv[0] = true;
-
-    char ctxs[8][16] = {
-        "root", "local", "feel", "move", "cs16", "visual", "status", "config"
-    };
-    for (int i = 0; i < 8; i++)
-        CS2U_MenuByCtx(0, ctxs[i], 0);
-
-    /* The weapon-speed sub-page is not one of the eight contexts, so dump it
-     * explicitly: an admin verifying "the table is reachable" reads one line. */
-    CS2U_MenuWeapon(0, 0);
-    /* 1.0.12: same for the environment page. */
-    CS2U_MenuEnv(0, 0);
-    /* 1.0.50 (docs\65 §十): and for the cs1.6 weapon table, whose page is bound to the
-     * other file -- a dump that skipped it would leave the whole point untested. */
-    CS2U_MenuCs16Weapon(0, 0);
-
-    /* Second pass: the basic view (no DIY rows, no diagnostics/config, no
-     * ROOT parameters) so both root row counts are verifiable. */
-    g_bClientAdv[0] = false;
-    CS2U_MenuByCtx(0, "root", 0);
-    CS2U_MenuByCtx(0, "local", 0);
-    CS2U_MenuByCtx(0, "status", 0);
-
-    g_bMenuDump = false;
-    g_bClientAdv[0] = false;
-    g_iClientTier[0] = CS2U_TIER_ROOT;
-    strcopy(g_sClientAuthSource[0], sizeof(g_sClientAuthSource[]), "console");
-}
-
 /* ---- shared labels ------------------------------------------------------- */
 
 void CS2U_GroupName(int ctx, int group, char[] out, int maxlen)
@@ -551,19 +494,8 @@ void CS2U_GroupName(int ctx, int group, char[] out, int maxlen)
         else if (group == 2) strcopy(out, maxlen, "水面减速 / Water");
         else if (group == 4) strcopy(out, maxlen, "详细移动数值 / Per-weapon speeds");
         else if (group == 5) strcopy(out, maxlen, "环境适配 / Environment");
+        else if (group == 6) strcopy(out, maxlen, "小跳 / Duck pop");
         else                 strcopy(out, maxlen, "速度与模型 / Speed & model");
-    }
-    else if (ctx == CS2U_CTX_CS16)
-    {
-        /* 2026-12-15 (docs\87): one header per subject so the cs1.6 page reads in
-         * sections instead of one long Parameters group with a second header after
-         * the shared layers.  Shared layers still work under either model. */
-        if (group == 0)      strcopy(out, maxlen, "移动模型 / Model");
-        else if (group == 1) strcopy(out, maxlen, "小跳与跳跃 / Duck pop & jump");
-        else if (group == 2) strcopy(out, maxlen, "移动数值 / Movement tuning");
-        else if (group == 3) strcopy(out, maxlen, "武器速度表 / Weapon table");
-        else if (group == 4) strcopy(out, maxlen, "可选模型开关 / Optional model switches");
-        else                 strcopy(out, maxlen, "共享层 / Shared with both models");
     }
     else if (ctx == CS2U_CTX_VISUAL)
         strcopy(out, maxlen, group == 0 ? "曳光 / Tracer" : "客户端呈现 / Client presentation");
@@ -626,45 +558,17 @@ int CS2U_KeyGroup(int ctx, const char[] key)
                 return 1;
             if (StrContains(cvar, "cs2movement_water_", false) == 0)
                 return 2;
+            /* 1.0.74 (player-release): the duck-pop section moved here from the
+             * removed cs1.6 page -- its own header, first in order.move. */
+            if (StrEqual(cvar, "cs16movement_duck_pop")
+             || StrEqual(cvar, "cs16movement_duck_pop_mode"))
+                return 6;
         }
         return 3;
     }
 
     if (ctx == CS2U_CTX_VISUAL)
         return StrContains(key, "act:client", false) == 0 ? 1 : 0;
-
-    if (ctx == CS2U_CTX_CS16)
-    {
-        /* 2026-12-15 (docs\87): subjects, not registration order.  Act rows that open a
-         * sub-page stay with the switch they belong to; shared cs2movement_* layers
-         * keep their own group (they run under either model). */
-        if (StrEqual(key, "act:model"))
-            return 0;
-        if (StrEqual(key, "act:cs16_weapons"))
-            return 3;
-        if (StrContains(key, "act:", false) == 0)
-            return 0;
-        if (StrContains(key, "cvar:cs2movement_", false) == 0)
-            return 5;
-        if (StrContains(key, "cvar:cs16movement_", false) == 0)
-        {
-            char cvar[CS2U_CVAR_LEN];
-            strcopy(cvar, sizeof(cvar), key[5]);
-            if (StrEqual(cvar, "cs16movement_duck_pop")
-             || StrEqual(cvar, "cs16movement_duck_pop_mode")
-             || StrEqual(cvar, "cs16movement_jump_buffer")
-             || StrEqual(cvar, "cs16movement_jumpspeed"))
-                return 1;
-            if (StrEqual(cvar, "cs16movement_weapons_enable"))
-                return 3;
-            if (StrEqual(cvar, "cs16movement_duck_slide")
-             || StrEqual(cvar, "cs16movement_duck_air")
-             || StrEqual(cvar, "cs16movement_air_duck"))
-                return 4;
-            return 2;
-        }
-        return 1;
-    }
 
     if (ctx == CS2U_CTX_STATUS)
         return (StrContains(key, "act:diag_", false) == 0
@@ -1134,24 +1038,21 @@ bool CS2U_KeyApplicable(int client, int ctx, const char[] key)
             return false;
         if (g_iParamAccess[idx] == PARAM_ACCESS_ROOT && g_iClientTier[client] < CS2U_TIER_ROOT)
             return false;
-        /* 1.0.38: the cs1.6 knobs only exist while the cs1.6 layer is live.  This
-         * reads the cache filled by CS2U_MenuCs16 (one refresh per page build),
-         * and it is the same predicate the page uses to decide whether to print
-         * the collapsed explanation, so the two can never disagree.
-         *
-         * docs\56 phase 3: narrowed to the cs16movement_* keys.  The shared layers
-         * appended to this page (water / injury / engine speed / duck / sustain /
-         * global) act on the SetupMove and CheckParameters chain, which runs under
-         * EITHER model -- collapsing them whenever the cs1.6 layer is off (its
-         * default) would hide working controls in the cs2 mode that uses them. */
-        if (ctx == CS2U_CTX_CS16 && !CS2U_LayerIsLive(CS2U_LAYER_CS16)
-            && StrContains(key, "cs16movement_", false) >= 0)
-            return false;
-        /* 1.0.47 (docs\65): the same rule for the local-assists page -- its three
-         * switches ARE cs16movement_* cvars, so with the cs16 layer dead they would
-         * be rows that flip a value nothing reads.  The page prints the layer line
-         * and the hint that names the gate instead (CS2U_MenuLocal). */
+        /* 1.0.47 (docs\65): the local-assists page's switches ARE cs16movement_*
+         * cvars, so with the cs16 layer dead they would be rows that flip a value
+         * nothing reads.  The page prints the layer line and the hint that names
+         * the gate instead (CS2U_MenuLocal).
+         * 1.0.74 (player-release): the duck-pop rows on the cs2 movement page are
+         * NOT gated on the cs1.6 layer -- they moved to the cs2 page precisely so
+         * the switch is reachable without the cs1.6 page, and the cs16 ConVars
+         * exist in cs2movement.smx whether or not the cs1.6 model is selected. */
+        /* 1.0.76 (player-release): under movement source cs2 the local page's
+         * options are live even while the cs1.6 layer is dead -- bhop has its own
+         * cs2 path (1.0.75) and the duck-pop rows stay editable (enabling the pop
+         * turns the cs1.6 layer on through the source fan-out).  Only the vanilla
+         * source keeps the old layer gate. */
         if (ctx == CS2U_CTX_LOCAL && !CS2U_LayerIsLive(CS2U_LAYER_CS16)
+            && CS2U_CvInt("cs2u_movement_source") != 1
             && StrContains(key, "cs16movement_", false) >= 0)
             return false;
         return true;
@@ -1209,7 +1110,7 @@ void CS2U_MovementSourceDisp(char[] out, int maxlen)
 {
     int src = (g_cvUMovementSource != null) ? GetConVarInt(g_cvUMovementSource) : 1;
     char now[32];
-    strcopy(now, sizeof(now), src == 2 ? "cs1.6" : (src == 0 ? "原版 vanilla" : "cs2"));
+    strcopy(now, sizeof(now), src == 0 ? "原版 vanilla" : "cs2");
     Format(out, maxlen, "移动源 / Movement source: %s（点此切换 / click to cycle）", now);
 }
 
@@ -1220,7 +1121,7 @@ void CS2U_NoteUnhandled(int client, const char[] ctx, const char[] info)
     LogMessage("MENU-UNHANDLED ctx=%s info=%s client=%d", ctx, info, client);
 }
 
-void CS2U_RenderActRow(const char[] rawId, int client = 0)
+void CS2U_RenderActRow(const char[] rawId)
 {
     char disp[CS2U_MENU_DISP_LEN], info[CS2U_MENU_INFO_LEN];
 
@@ -1286,28 +1187,8 @@ void CS2U_RenderActRow(const char[] rawId, int client = 0)
         CS2U_SlideTier(tier, sizeof(tier));
         Format(disp, sizeof(disp), "滑行档位 / Slide tier: %s（切换 / cycle 0.20–0.50）", tier);
     }
-    else if (StrEqual(id, "model"))
-    {
-        /* 1.0.46 (docs\65 §9): this row used to print a static legend -- "cs2 / cs1.6
-         * （切换 / cycle，按 SteamID 记住）" -- so it could not answer "which model am
-         * I on?".  Now the per-player choice is session-scoped and the persistent answer
-         * is cs16movement_default_model, so the row shows BOTH: what this client runs,
-         * and whether that is even in effect.  With client 0 (menudump) it shows the
-         * server default, which is what every client gets on join. */
-        int cur = (client > 0) ? CS2UE_ModelOf(client) : CS2U_CvInt("cs16movement_default_model");
-        char mname[16];
-        CS2UE_ModelName(cur, mname, sizeof(mname));
-        if (!CS2UE_ModelAvailable())
-            Format(disp, sizeof(disp), "移动模型 / Model: %s（未生效：移动源不是 cs1.6）/ inactive", mname);
-        else if (client > 0)
-            Format(disp, sizeof(disp), "移动模型 / Model: %s（切换 / cycle，仅本次会话）", mname);
-        else
-            Format(disp, sizeof(disp), "移动模型 / Model: %s（全员默认 / server default）", mname);
-    }
     else if (StrEqual(id, "weapon_speeds"))
         strcopy(disp, sizeof(disp), "cs2 武器速度 / cs2 weapon speeds: 18（进入 / open）");
-    else if (StrEqual(id, "cs16_weapons"))
-        strcopy(disp, sizeof(disp), "cs1.6 武器速度 / cs1.6 weapon speeds: 18（进入 / open）");
     /* 1.0.47 (docs\65 section 3.3 class A): both rows say "chat" on the row itself,
      * so nobody clicks expecting the server to start doing it. */
     else if (StrEqual(id, "bhop_bind"))
@@ -1344,8 +1225,6 @@ void CS2U_RenderActRow(const char[] rawId, int client = 0)
         strcopy(disp, sizeof(disp), "鉴权记录 / Auth log: 来源与名单 source & roster [ROOT]");
     else if (StrEqual(id, "diag_verify"))
         strcopy(disp, sizeof(disp), "重扫手感签名 / Rescan feel signature [ROOT]");
-    else if (StrEqual(id, "diag_move"))
-        strcopy(disp, sizeof(disp), "移动静态自检 / Movement self-test [ROOT]");
     else if (StrEqual(id, "diag_gamedata"))
         strcopy(disp, sizeof(disp), "检查 gamedata / Check gamedata [ROOT]");
     else if (StrEqual(id, "diag_client"))
@@ -1384,7 +1263,7 @@ void CS2U_AddOrderRows(int client, int ctx)
             /* 1.0.45 phase 4b: 48 was exactly one byte too small for the widest
              * bilingual header of that release (48 bytes of UTF-8, so strcopy
              * dropped the closing paren and the engine printed a truncated row;
-             * measured on the bed with sm_cs2u_menudump, 2026-12-11).  1.0.51
+             * measured on the bed from a full page dump, 2026-12-11).  1.0.51
              * shortened the visual header to "客户端呈现 / Client presentation"
              * (46 bytes), but the buffer stays at 64: the rule is "size for the
              * longest pair", not "size for today's longest pair".  Keep every
@@ -1404,7 +1283,7 @@ void CS2U_AddOrderRows(int client, int ctx)
         {
             char id[32];
             strcopy(id, sizeof(id), key[4]);
-            CS2U_RenderActRow(id, client);
+            CS2U_RenderActRow(id);
         }
         for (int r = rowBefore; r < g_iRowCount; r++)
             g_iRowGroup[r] = rowGroup;
@@ -1421,8 +1300,9 @@ void CS2U_RootTitle(char[] out, int maxlen)
      * name is gone with the presets (docs\56 section 0 item 1); the row below the
      * title is what changes it. */
     int src = CS2U_CvInt("cs2u_movement_source");
-    strcopy(move, sizeof(move),
-            src == 2 ? "cs1.6" : (src == 0 ? "原版 vanilla" : "cs2"));
+    /* 1.0.76: cs1.6 is gone from the cycle; a stale 2 reads as cs2 (and is
+     * normalized by CS2U_ApplyMovementSource on the next apply). */
+    strcopy(move, sizeof(move), src == 0 ? "原版 vanilla" : "cs2");
     strcopy(tracer, sizeof(tracer), CS2U_CvBool("cs2u_tracer_enable") ? "开 on" : "关 off");
     Format(out, maxlen,
            "CS2Unified v%s\n移动源 source: %s ｜ 手感 feel: %s ｜ 曳光 tracer: %s",
@@ -1450,7 +1330,6 @@ void CS2U_MenuRoot(int client, int page)
     {
         CS2U_RowAdd("nav:feel",    "手感 / Feel");
         CS2U_RowAdd("nav:move",    "移动 · cs2 模型 / Movement · cs2 model");
-        CS2U_RowAdd("nav:cs16",    "CS 1.6 移动模型 / CS 1.6 Movement");
         /* 1.0.47 (docs\65 section 3.1): the vanilla page is gone.  Its three rows
          * were "switch the source" (row 1 of every view, still there), "pin
          * vanilla" (a second way to write the same managed cvar) and a paragraph of
@@ -1470,8 +1349,6 @@ void CS2U_MenuRoot(int client, int page)
             CS2U_RowAdd("nav:feel",    "手感 / Feel");
         if (g_bBasicVisible[CS2U_CTX_MOVE])
             CS2U_RowAdd("nav:move",    "移动 · cs2 模型 / Movement · cs2 model");
-        if (g_bBasicVisible[CS2U_CTX_CS16])
-            CS2U_RowAdd("nav:cs16",    "CS 1.6 移动模型 / CS 1.6 Movement");
         /* 1.0.47 (docs\65 section 3.2): the slot-1 nav row used to read "vanilla";
          * it now reads "local" and still sits BELOW cs16, where the movement
          * choices end.  Visible in the basic view because every row on it is
@@ -1544,10 +1421,14 @@ void CS2U_MenuLocal(int client, int page)
         return;
 
     /* One refresh for the whole page -- CS2U_KeyApplicable reads the cached layer
-     * state per row, same reason CS2U_MenuCs16 does it (a refresh per row would be
+     * state per row, same reason CS2U_MenuLocal does it (a refresh per row would be
      * a ConVar sweep plus a MaxClients scan twelve times). */
     CS2U_LayersRefresh();
-    bool live = CS2U_LayerIsLive(CS2U_LAYER_CS16);
+    bool cs2Source = (CS2U_CvInt("cs2u_movement_source") == 1);
+    /* 1.0.76 (player-release): under movement source cs2 the page no longer
+     * collapses because the cs1.6 layer is dead: bhop runs on the cs2 path and
+     * the switches are readable.  The layer line/hint is kept only for vanilla. */
+    bool live = CS2U_LayerIsLive(CS2U_LAYER_CS16) || cs2Source;
 
     CS2U_RowReset();
     CS2U_AddOrderRows(client, CS2U_CTX_LOCAL);
@@ -1574,6 +1455,23 @@ void CS2U_MenuLocal(int client, int page)
          * measurement so nobody goes hunting for the knob that turns it on. */
         CS2U_RowAdd("local_land", "落地保速 / Landing: 零衰减（只显示 / display only）",
                     ITEMDRAW_DISABLED);
+        if (cs2Source)
+        {
+            /* 1.0.76 (player-release): menu echo of the prerequisite state.  With
+             * duck pop on the cs1.6 layer has been auto-enabled by the source
+             * fan-out; the row says which enable feeds it instead of hiding the
+             * switches behind a dead-layer notice. */
+            char popLine[192];
+            if (CS2U_CvBool("cs16movement_duck_pop"))
+                Format(popLine, sizeof(popLine),
+                       "小跳前置 / pop prereqs: cs16movement_enable=%d · layer cs16 %s",
+                       CS2U_CvInt("cs16movement_enable"),
+                       CS2U_LayerIsLive(CS2U_LAYER_CS16) ? "live" : "dead");
+            else
+                strcopy(popLine, sizeof(popLine),
+                        "小跳前置 / pop prereqs: 开小跳自动启用 cs16 层 / enabling duck pop auto-enables layer cs16");
+            CS2U_RowAdd("local_popreq", popLine, ITEMDRAW_DISABLED);
+        }
     }
 
     /* docs\71: the four assists above are implemented and compile-gated, but their
@@ -1597,59 +1495,6 @@ void CS2U_MenuLocal(int client, int page)
 
 /* ---- feel / move / visual / status / config pages ------------------------ */
 
-/* ---- row-budget ruler (docs\64) -----------------------------------------
- * The panel clips its bottom rows and there is no way to ask it for its height,
- * so the budget has to be MEASURED.  Three shapes, one screenshot each:
- *   A) 1-line title + 9 numbered rows          -> shows the raw row capacity
- *   B) 1-line title + 7 rows + prev + next     -> the shape we would like
- *   C) 2-line title + 7 rows + prev + next     -> today's shape (what overflows)
- * Every row is numbered and also says what it IS, so a clipped screenshot still
- * tells us which row number was the last one fully drawn. */
-void CS2U_MenuRuler(int client, int shape)
-{
-    if (!CS2U_MenuClientOk(client))
-        return;
-
-    Menu m = new Menu(MenuHandler_Ruler);
-    SetMenuPagination(m, MENU_NO_PAGINATION);
-    SetMenuExitButton(m, true);
-
-    char label[96];
-    if (shape >= 2)
-        SetMenuTitle(m, "标尺 C / RULER C\n第 1/1 页");
-    else if (shape == 1)
-        SetMenuTitle(m, "标尺 B / RULER B  (1 行标题 + 7 行 + 翻页 2 行)");
-    else
-        SetMenuTitle(m, "标尺 A / RULER A  (1 行标题 + 9 行内容)");
-
-    int rows = (shape == 0) ? 9 : 7;
-    for (int i = 1; i <= rows; i++)
-    {
-        Format(label, sizeof(label), "行%d / row %d", i, i);
-        m.AddItem("ruler", label);
-    }
-    if (shape >= 1)
-    {
-        m.AddItem("ruler", "上一页 / Prev (#8)");
-        m.AddItem("ruler", "下一页 / Next (#9)");
-    }
-    m.Display(client, 30);
-}
-
-public int MenuHandler_Ruler(Menu menu, MenuAction action, int param1, int param2)
-{
-    if (action == MenuAction_End)
-    {
-        delete menu;
-        return 0;
-    }
-    /* Re-open whatever row was pressed: the ruler is a measuring stick, and a
-     * closed menu would hide the very clipping it exists to show. */
-    if (action == MenuAction_Select)
-        CS2U_MenuRuler(param1, (param2 >= 9) ? 0 : ((param2 >= 7) ? 1 : 1));
-    return 0;
-}
-
 void CS2U_MenuFeel(int client, int page)
 {
     if (!CS2U_MenuClientOk(client))
@@ -1672,75 +1517,6 @@ void CS2U_MenuMove(int client, int page)
     Menu m = new Menu(MenuHandler_Move);
     CS2U_SetTitle(m, "移动与受伤 / Movement & Injury", page);
     CS2U_MenuEmit(client, m, page, "move");
-}
-
-/* 1.0.38: the CS 1.6 movement model owns a page.
- *
- * WHY A PAGE AND NOT A GROUP
- *   The two movement models are peers at runtime: cs2unified.sp dispatches each
- *   client's command to CS2UE_OnRunCmd or CS2UE_OnPlayerRunCmd, never both, so
- *   exactly one model writes per client per tick.  Grouping the second model
- *   under the first one's parameter list said "subsection", which is the wrong
- *   shape for a choice that replaces the whole movement path.
- *
- * WHY THE KNOBS COLLAPSE
- *   The shipped model is cs2 (cs16movement_enable 0), so on a fresh server all
- *   thirteen values below do nothing.  Rendering them anyway is the exact
- *   "switch on is not effect visible" trap docs\47 section 5 names: an admin
- *   turns a knob, sees no change, and concludes the plugin is broken.  When the
- *   cs16 layer is dead the page therefore shows the gate row plus ONE disabled
- *   line carrying the layer's own state and reason -- the same string
- *   sm_cs2u_status prints, so the two surfaces cannot disagree.
- *
- *   The gate row itself is never hidden: hiding it would make the page
- *   unreachable at exactly the moment it is needed (layer off).
- */
-void CS2U_MenuCs16(int client, int page)
-{
-    if (!CS2U_MenuClientOk(client))
-        return;
-
-    /* Refreshed once for the whole page: CS2U_KeyApplicable reads the cached
-     * layer state per row, and a refresh there would be a ConVar sweep plus a
-     * MaxClients scan for every one of the thirteen knobs. */
-    CS2U_LayersRefresh();
-    bool live = CS2U_LayerIsLive(CS2U_LAYER_CS16);
-
-    CS2U_RowReset();
-    CS2U_AddOrderRows(client, CS2U_CTX_CS16);
-
-    if (!live)
-    {
-        char line[192];
-        CS2U_LayersLine(CS2U_LAYER_CS16, line, sizeof(line));
-        CS2U_RowAdd("layer", line, ITEMDRAW_DISABLED);
-        /* 1.0.46 (docs\65 §7): the fix is no longer on this page.  cs16movement_enable
-         * stopped being a managed parameter -- 移动源 (root page, row 1) is the only
-         * writer -- so the hint must name that control, in both languages, or the
-         * reader hunts this page for a switch that is deliberately not here. */
-        CS2U_RowAdd("hint", "先把根页「移动源」切到 cs1.6 / set Movement source to cs1.6",
-                    ITEMDRAW_DISABLED);
-    }
-
-    if (g_iRowCount == 0)
-        CS2U_RowAdd("pad", "(no cs1.6 items)", ITEMDRAW_DISABLED);
-
-    CS2U_PackPages();
-
-    char title[192];
-    if (live)
-        Format(title, sizeof(title), "CS 1.6 移动模型 / CS 1.6 Movement\n模型已启用，参数生效中");
-    else
-        /* 1.0.46 (docs\65 §7): the old second line said "原因见页内灰行" -- but the grey
-         * line sits at the END of the order (last page), so page 1 of a 5-page menu
-         * pointed at something four clicks away.  State the cause AND the fix here,
-         * where the reader already is. */
-        strcopy(title, sizeof(title),
-               "CS 1.6 移动模型 / CS 1.6 Movement\n未启用：根页「移动源」→ cs1.6 / set source to cs1.6");
-
-    Menu m = new Menu(MenuHandler_Cs16);
-    CS2U_SetTitle(m, title, page);
-    CS2U_MenuEmit(client, m, page, "cs16");
 }
 
 /* 1.0.11: per-weapon speed page.  Reached from the move page's
@@ -1778,7 +1554,7 @@ void CS2U_MenuWeapon(int client, int page)
      * still walks at 320.  The ceiling is printed in the title and an over-cap row
      * carries a trailing '!' so the number cannot be read as the live speed. */
     float capCs2 = CS2U_CvFloat("cs2movement_maxspeed");
-    bool cs2Live = (CS2U_CvInt("cs2u_movement_source") != 2);
+    bool cs2Live = (CS2U_CvInt("cs2u_movement_source") == 1);
     CS2U_RowHeader("各武器移动速度（u/s，* 已改）/ Weapon speeds");
     for (int i = 0; i < CS2U_WEAPON_COUNT; i++)
     {
@@ -1799,126 +1575,10 @@ void CS2U_MenuWeapon(int client, int page)
     char title[192];
     Format(title, sizeof(title),
            "cs2 武器速度 / cs2 weapon speeds\n%s ｜ 上限 %.0f（! = 超上限被夹）",
-           cs2Live ? "生效：cs2" : "未生效：现在用 cs1.6", capCs2);
+           cs2Live ? "生效：cs2" : "未生效：现在用原版 / not active: vanilla", capCs2);
     Menu m = new Menu(MenuHandler_Weapon);
     CS2U_SetTitle(m, title, page);
     CS2U_MenuEmit(client, m, page, "weapons");
-}
-
-/* 1.0.50 (docs\65 §十): the cs1.6 per-weapon speed table, as its own page.
- *
- * The cs2 table has lived on the movement page since 1.0.11.  Until now the ONE page
- * showed whichever table matched cs2u_movement_source, which meant the other table was
- * unreachable exactly when you wanted to prepare it.  Two pages, each bound to one
- * file, and the movement source only decides which one RUNS:
- *
- *   cs2  page (marker wpn:) -> configs\cs2movement_weapons.cfg
- *   cs1.6 page (marker cw:) -> configs\cs16movement_weapons.cfg   <- this one
- *
- * The cs1.6 file is edited IN PLACE (CS2U_WeaponWriteCs16File), because it carries two
- * keys this menu does not manage (weapon_autoshotgun, weapon_grenade_launcher) and a
- * rewrite would silently drop them.
- *
- * Deliberately NOT collapsed when the cs16 layer is dead: the whole point is to tune
- * the table while the other model is running, and the values are kept either way.
- * The title says which table is being edited so it cannot be mistaken for the live one. */
-void CS2U_MenuCs16Weapon(int client, int page)
-{
-    if (!CS2U_MenuClientOk(client))
-        return;
-    if (g_iClientTier[client] < CS2U_TIER_ROOT)
-    {
-        CS2U_AuthRequire(client, CS2U_TIER_ROOT, "cs1.6 武器速度");
-        CS2U_MenuCs16(client, 0);
-        return;
-    }
-
-    CS2U_RowReset();
-    CS2U_WeaponRefresh(CS2U_WPN_TBL_CS16);
-    /* The cs1.6 chain does NOT clamp to cs16movement_engine_cap -- that value is a
-     * floor for m_flMaxspeed (`engineMax = max(cap, target)`), so a big table value
-     * does survive; what caps it is the engine's own sv_maxspeed
-     * (CheckParameters takes MIN(licence, sv_maxspeed)).  Printing which one binds
-     * is the difference between "my edit was ignored" and "my edit is above the
-     * engine's ceiling". */
-    float capCs16 = CS2U_CvFloat("sv_maxspeed");
-    bool cs16Live = (CS2U_CvInt("cs2u_movement_source") == 2);
-    CS2U_RowHeader("cs1.6 各武器速度（u/s）/ cs1.6 weapon speeds");
-    for (int i = 0; i < CS2U_WEAPON_COUNT; i++)
-    {
-        char info[CS2U_MENU_INFO_LEN], disp[CS2U_MENU_DISP_LEN], num[16];
-        float speed = CS2U_WeaponSpeed(i, CS2U_WPN_TBL_CS16);
-        CS2U_WeaponFormatSpeed(speed, num, sizeof(num));
-        Format(info, sizeof(info), "cw:%d", i);
-        Format(disp, sizeof(disp), "%s / %s：%s%s%s", g_sWpnLabel[i], g_sWpnLabelEn[i], num,
-               FloatAbs(speed - CS2U_WeaponDefault(i, CS2U_WPN_TBL_CS16)) > 0.0005 ? " *" : "",
-               (capCs16 > 1.0 && speed > capCs16 + 0.5) ? "!" : "");
-        CS2U_RowAdd(info, disp);
-    }
-    CS2U_RowHeader("恢复 / Restore");
-    CS2U_RowAdd("cw:reset", "恢复 cs1.6 默认数值（立即写盘）/ Reset the cs1.6 table");
-
-    CS2U_PackPages();
-
-    char title[224];
-    Format(title, sizeof(title),
-           "cs1.6 武器速度 / cs1.6 weapon speeds\n%s ｜ 上限 %.0f（sv_maxspeed，! = 超上限）",
-           cs16Live ? "生效：cs1.6" : "未生效：现在用 cs2", capCs16);
-    Menu m = new Menu(MenuHandler_Cs16Weapon);
-    CS2U_SetTitle(m, title, page);
-    CS2U_MenuEmit(client, m, page, "cs16w");
-}
-
-public int MenuHandler_Cs16Weapon(Menu menu, MenuAction action, int client, int item)
-{
-    if (action == MenuAction_End)
-    {
-        delete menu;
-        return 0;
-    }
-    if (action != MenuAction_Select)
-        return 0;
-
-    if (!CS2U_MenuEnabled(client))
-        return 0;
-    if (!CS2U_AuthCheck(client, "select"))
-        return 0;
-
-    char info[CS2U_MENU_INFO_LEN];
-    menu.GetItem(item, info, sizeof(info));
-    CS2U_MenuSelectLog(client, "cs16w", info);
-
-    if (CS2U_MenuPager(client, info))
-        return 0;
-
-    if (StrEqual(info, "back"))
-    {
-        CS2U_MenuCs16(client, 0);
-        return 0;
-    }
-
-    char parts[3][CS2U_MENU_INFO_LEN];
-    int n = ExplodeString(info, ":", parts, 3, sizeof(parts[]));
-    int page = (n >= 3) ? StringToInt(parts[2]) : 0;
-
-    if (n >= 2 && StrEqual(parts[0], "cw"))
-    {
-        if (StrEqual(parts[1], "reset"))
-        {
-            char msg[192];
-            CS2U_WeaponResetAll(msg, sizeof(msg), CS2U_WPN_TBL_CS16);
-            CS2U_Reply(client, "%s", msg);
-            CS2U_ActionLog("weapon-speed reset table=cs16 by=%d", client);
-            CS2U_MenuCs16Weapon(client, page);
-        }
-        else
-        {
-            /* The value arrives on the next chat line; the page is reopened by
-             * CS2U_WeaponHandleInput once it is applied. */
-            CS2U_WeaponBeginInput(client, StringToInt(parts[1]), CS2U_WPN_TBL_CS16);
-        }
-    }
-    return 0;
 }
 
 /* 1.0.12: environment adaptation page.  Reached from the move page's
@@ -2089,10 +1749,10 @@ void CS2U_AssistHint(int client, const char[] cvar, bool on)
             : "个人：你自己按着蹲、落地那一拍才补；松开就停，别人不受影响。");
     else
         CS2U_Reply(client, bhop
-            ? "全服：所有 cs1.6 客户端都能用，但同样要按着跳跃；松开就停。"
+            ? "全服：两套移动模型（cs2 / cs1.6）都生效，但同样要按着跳跃；松开就停。"
             : "全服：所有 cs1.6 客户端都能用，但同样要按着蹲；松开就停。");
 
-    /* The two pop rows also need the pop itself (cs1.6 page).  Say it here rather
+    /* The two pop rows also need the pop itself (duck-pop section on the cs2 movement page).  Say it here rather
      * than letting the row be on and silent -- that exact silence cost a round trip
      * on 2026-12-12 (docs\66 §5.11). */
     if (!bhop && !CS2U_CvBool("cs16movement_duck_pop"))
@@ -2175,6 +1835,8 @@ void CS2U_ApplyParamCycle(int client, int idx)
 
     CS2U_ActionLog("menu-set cvar=%s value=%s by=%d", g_sParamCvar[idx], value, client);
     CS2U_ReconcileMovement();
+    if (StrEqual(g_sParamCvar[idx], "cs16movement_duck_pop", false))
+        CS2U_PopPrereqReply(client, StrEqual(value, "1"));
 }
 
 /* ---- actions ------------------------------------------------------------- */
@@ -2246,7 +1908,7 @@ void CS2U_ActionBmode(int client)
 
 /* 1.0.46 (docs\65 §8): QueryClientConVar and ClientCommand both raise
  * "Client index 0 is invalid" for the server console.  The action rows are reachable
- * from RCON now (sm_cs2u_menusel drives CS2U_DispatchAct), and the sweep found six
+ * from RCON too (a client-free probe drove CS2U_DispatchAct), and the sweep found six
  * places that called them without a client guard -- each one threw and cut its own
  * function short, so the row looked half-executed.  A menu click always has a client;
  * this keeps the console path from throwing. */
@@ -2257,18 +1919,26 @@ bool CS2U_ClientLive(int client)
 
 void CS2U_ActionMovementSource(int client)
 {
-    int next = ((g_cvUMovementSource != null ? GetConVarInt(g_cvUMovementSource) : 1) + 1) % 3;
-    char err[64];
-    if (!CS2U_ParamSetValue("cs2u_movement_source",
-                            next == 0 ? "0" : (next == 1 ? "1" : "2"), err, sizeof(err)))
+    /* 1.0.76 (player-release): cs1.6 was removed from the cycle; only vanilla (0)
+     * and cs2 (1) remain. */
+    int cur = (g_cvUMovementSource != null ? GetConVarInt(g_cvUMovementSource) : 1);
+    int next = (cur == 0) ? 1 : 0;
+    char err[64], persistMsg[128];
+    if (!CS2U_ParamSetValue("cs2u_movement_source", next == 0 ? "0" : "1", err, sizeof(err)))
     {
         CS2U_Reply(client, "切换失败 / switch failed: %s", err);
         return;
     }
+    if (CS2U_PersistLive(persistMsg, sizeof(persistMsg)))
+        CS2U_Reply(client, "移动源 / movement source = %s（已保存 / persisted）",
+                   next == 0 ? "原版 vanilla (engine default)" : "cs2");
+    else
+        CS2U_Reply(client, "移动源 / movement source = %s，但保存失败 / persist failed: %s",
+                   next == 0 ? "原版 vanilla (engine default)" : "cs2", persistMsg);
     CS2U_ApplyMovementSource(next);
-    CS2U_Reply(client, "移动源 / movement source = %s",
-               next == 0 ? "原版 vanilla (engine default)"
-                         : (next == 1 ? "cs2" : "cs1.6 (default model forced to 2)"));
+    CS2U_ReconcileMovement();
+    if (CS2U_DuckPopOn())
+        CS2U_PopPrereqReply(client, true);
     CS2U_ActionLog("menu-movement-source value=%d by=%d", next, client);
 }
 
@@ -2298,48 +1968,6 @@ void CS2U_ActionCjAuto(int client)
     CS2U_Reply(client, "AHK 参考: Loop { Send \"{Ctrl down}\" Sleep 80 Send \"{Ctrl up}\" Sleep 20 Send \"{Space}\" }");
     CS2U_Reply(client, "先在本机测试再用；这不是服务器功能，也不会被服务器记住。");
     CS2U_ActionLog("menu-cj-auto by=%d", client);
-}
-
-/* 1.0.20 step 4: cycle the caller's movement model.  Persisted per SteamID
- * (CS2UE_ModelSwitch), so the next connection starts on the same model. */
-void CS2U_ActionModel(int client)
-{
-    if (client <= 0 || client > MaxClients || !IsClientInGame(client))
-        return;
-
-    /* 1.0.41: the model enum lives in the movement package; ask, do not read. */
-    int current = CS2UE_ModelOf(client);
-    int next;
-    if (current == CS16_MODEL_BASELINE)
-        next = CS16_MODEL_CS2;
-    else if (current == CS16_MODEL_CS2)
-        next = CS16_MODEL_CS16;
-    else
-        next = CS16_MODEL_BASELINE;
-
-    if (next == CS16_MODEL_CS16 && !CS2UE_ModelAvailable())
-    {
-        /* 1.0.46 (docs\65 §7): naming the cvar sent the operator to sm_cs2u_set for
-         * something that is not a managed parameter any more.  Name the ONE switch. */
-        CS2U_Reply(client, "cs1.6 模型不可用：先把根页「移动源」切到 cs1.6（或 sm_cs2u_set cs2u_movement_source 2）");
-        return;
-    }
-
-    if (!CS2UE_ModelSwitch(client, next, true))
-    {
-        CS2U_Reply(client, "切换失败，已回退原生移动");
-        return;
-    }
-
-    char name[16];
-    CS2UE_ModelName(next, name, sizeof(name));
-    /* 1.0.46 (docs\65 §9): a switch is session-scoped -- models.cfg is not written any
-     * more, so "what the server says" cannot drift from "what is stored".  The reply
-     * has to say that, or the next reconnect looks like a bug. */
-    CS2U_Reply(client, "移动模型：%s（仅本次会话，重连后回到服务器默认 / session only: %s）",
-               name, CS2U_CvInt("cs16movement_default_model") == 2 ? "cs1.6"
-                  : (CS2U_CvInt("cs16movement_default_model") == 1 ? "cs2" : "baseline"));
-    CS2U_ActionLog("menu-model next=%s by=%d", name, client);
 }
 
 void CS2U_ActionSlideTier(int client)
@@ -2465,11 +2093,6 @@ void CS2U_ActionStatus(int client, const char[] id)
                    CS2FE_SignaturesValid() ? 1 : 0, CS2FE_SigOffset(),
                    sigErr[0] ? sigErr : "(none)");
     }
-    else if (StrEqual(id, "diag_move"))
-    {
-        CS2UE_Cmd_SelfTest(client, 0);
-        CS2U_Reply(client, "Movement self-test output is in the server console.");
-    }
     else if (StrEqual(id, "diag_gamedata"))
     {
         char path[PLATFORM_MAX_PATH];
@@ -2544,7 +2167,7 @@ void CS2U_ActionClient(int client, const char[] id)
  * row actually do something?") could not be answered from the server at all.
  *
  * Now the chain returns an explicit tri-state, the caller logs CS2U_ACT_NONE, and
- * `sm_cs2u_menusel` (RCON, no client needed) drives this same function -- the trick
+ * a client-free RCON probe drove this same function -- the trick
  * CS2U_EnvAction already uses (docs\65 §八 evidence run).
  *
  *   CS2U_ACT_NONE      no branch matched -> caller must LOG it
@@ -2552,7 +2175,7 @@ void CS2U_ActionClient(int client, const char[] id)
  *   CS2U_ACT_SWITCHED  action opened ANOTHER page; caller must not re-render this one
  */
 /* The three states live in cs2u_shared.sp: cs2u_env.sp is included BEFORE this file
- * (sm_cs2u_menusel drives this same dispatcher), and a #define cannot be referenced
+ * (a client-free probe drove this same dispatcher), and a #define cannot be referenced
  * before its definition the way a function can. */
 int CS2U_DispatchAct(int client, const char[] id)
 {
@@ -2563,9 +2186,7 @@ int CS2U_DispatchAct(int client, const char[] id)
     if (StrEqual(id, "camratio"))           { CS2U_ActionRatio(client);           return CS2U_ACT_DONE; }
     if (StrEqual(id, "bmode"))              { CS2U_ActionBmode(client);           return CS2U_ACT_DONE; }
     if (StrEqual(id, "slide_tier"))         { CS2U_ActionSlideTier(client);       return CS2U_ACT_DONE; }
-    if (StrEqual(id, "model"))              { CS2U_ActionModel(client);           return CS2U_ACT_DONE; }
     if (StrEqual(id, "weapon_speeds"))      { CS2U_MenuWeapon(client, 0);         return CS2U_ACT_SWITCHED; }
-    if (StrEqual(id, "cs16_weapons"))       { CS2U_MenuCs16Weapon(client, 0);     return CS2U_ACT_SWITCHED; }
     if (StrEqual(id, "env_adapt"))          { CS2U_MenuEnv(client, 0);            return CS2U_ACT_SWITCHED; }
     if (StrContains(id, "client_", false) == 0)  { CS2U_ActionClient(client, id); return CS2U_ACT_DONE; }
     if (StrContains(id, "diag_", false) == 0 || StrEqual(id, "auth_log")
@@ -2754,11 +2375,6 @@ public int MenuHandler_Move(Menu menu, MenuAction action, int param1, int param2
     return CS2U_HandleSelect(menu, action, param1, param2, CS2U_CTX_MOVE);
 }
 
-public int MenuHandler_Cs16(Menu menu, MenuAction action, int param1, int param2)
-{
-    return CS2U_HandleSelect(menu, action, param1, param2, CS2U_CTX_CS16);
-}
-
 public int MenuHandler_Weapon(Menu menu, MenuAction action, int client, int item)
 {
     if (action == MenuAction_End)
@@ -2860,8 +2476,8 @@ public int MenuHandler_Env(Menu menu, MenuAction action, int client, int item)
  * preview / apply / undo) silently did nothing; only "back" worked, because its
  * id has no suffix.  Found by the owner clicking them on a listen server
  * (MENU-SELECT in the log proved the click arrived).  Strip the page by the
- * colon, compare the key whole -- and `sm_cs2u_menusel` feeds this same function
- * from RCON so the regression can be tested without a client.
+ * colon, compare the key whole -- and the client-free row probe drove this same
+ * function from RCON so the regression could be tested without a client.
  */
 bool CS2U_EnvAction(int client, const char[] info, bool reRender)
 {
@@ -2969,7 +2585,7 @@ void CS2U_PrintSimpleStatus(int client)
      * same three-state the root title leads with. */
     int src = (g_cvUMovementSource != null) ? GetConVarInt(g_cvUMovementSource) : 1;
     CS2U_Reply(client, "- 移动源 / source：%s",
-               src == 2 ? "cs1.6" : (src == 0 ? "原版 vanilla" : "cs2"));
+               src == 0 ? "原版 vanilla" : "cs2");
     CS2U_Reply(client, "要逐项微调，请点“手感 / 移动与受伤”。");
 }
 

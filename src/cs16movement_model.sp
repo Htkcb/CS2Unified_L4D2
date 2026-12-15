@@ -230,6 +230,9 @@ void CS16_Fail(int client, const char[] reason)
 bool CS16_ModelSwitch(int client, int want, bool persist)
 {
     int old = g_eCS16Model[client];
+    /* 1.0.75 (player-release): a model switch must not leave a cs2-model bhop
+     * pair half-armed for the next command on the other model. */
+    CS16_BhopAssistReset(client);
     /* `g_bCS16Explicit` stays as "this client chose something in this session" --
      * reported by CS16_ClientStatus and nothing else since the table retired. */
 

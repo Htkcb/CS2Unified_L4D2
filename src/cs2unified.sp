@@ -46,7 +46,7 @@
 #include <sdkhooks>
 #include <menus>
 
-#define CS2U_VERSION "1.0.82"
+#define CS2U_VERSION "1.0.86"
 /* CS2U_PREFIX moved into cs2movement_constants.inc (docs\54 D13): one define,
  * both compilation units, so the two plugins cannot drift apart on the one
  * string that makes their logs searchable together. */
@@ -315,8 +315,8 @@ public Action OnPlayerRunCmd(int client, int &buttons, int &impulse,
      * engine's fmove/smove and derives g_fCS16Wish from the yaw itself
      * (cs16movement_physics.sp:337-353).  feel WRITES that same angle -- the
      * ballistics layer adds the recoil yaw offset -- so running feel first made
-     * a cs1.6 client walk along its own recoil.  Measured on the bed with
-     * sm_cs16_trace (docs/51 5.7): wish tracks yaw one-to-one (6.484 vs 6.556
+     * a cs1.6 client walk along its own recoil.  Measured on the bed with a
+     * per-tick input trace (docs/51 5.7): wish tracks yaw one-to-one (6.484 vs 6.556
      * degrees of span) and lateral speed swings -8.92..+7.56 u/s while firing,
      * against 0.54 u/s of noise when not firing.
      *

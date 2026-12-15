@@ -80,8 +80,11 @@ void CS2U_ParamsInit()
      * what makes "point at one and it stays" true without a second save path. The
      * root row writes THIS value and then calls CS2U_ApplyMovementSource() to fan it
      * out onto the two package enables. */
-    p = CS2U_ParamAdd("cs2u_movement_source", "Movement source (0 vanilla / 1 cs2 / 2 cs1.6)", PARAM_TYPE_INT, PARAM_ACCESS_ADMIN, PARAM_GROUP_MOVE, 0.0, 2.0);
-    CS2U_ParamCand(p, "0"); CS2U_ParamCand(p, "1"); CS2U_ParamCand(p, "2");
+    /* 1.0.76 (player-release): cs1.6 was removed from the source cycle; the
+     * value is now 0 vanilla / 1 cs2.  Old files carrying 2 are migrated to 1
+     * once at load and logged (cs2u_config.sp: SOURCE-MIGRATE). */
+    p = CS2U_ParamAdd("cs2u_movement_source", "Movement source (0 vanilla / 1 cs2)", PARAM_TYPE_INT, PARAM_ACCESS_ADMIN, PARAM_GROUP_MOVE, 0.0, 1.0);
+    CS2U_ParamCand(p, "0"); CS2U_ParamCand(p, "1");
 
     /* 1.0.46 (docs\65 §7): cs2movement_enable is NOT a managed parameter any more.
      * The movement source (cs2u_movement_source, right above) is the ONE switch that
@@ -188,95 +191,14 @@ void CS2U_ParamsInit()
     p = CS2U_ParamAdd("cs2u_tracer_life", "Tracer lifetime (seconds)", PARAM_TYPE_FLOAT, PARAM_ACCESS_ADMIN, PARAM_GROUP_VISUAL, 0.05, 1.0);
     CS2U_ParamCand(p, "0.1"); CS2U_ParamCand(p, "0.2"); CS2U_ParamCand(p, "0.4");
 
-    /* ---- CS 1.6 movement model (1.0.20 / step 4) -------------------------
-     * Published GoldSrc / CS 1.6 figures from docs/13 P1-P15; every value stays
-     * UNVERIFIED until measured against the reference client.  default_model is
-     * an int (0 baseline / 1 cs2 / 2 cs1.6) so it can live in this table. */
-    /* 1.0.46 (docs\65 §7): cs16movement_enable left the table for the same reason as
-     * cs2movement_enable -- the movement source owns it.  The page keeps the
-     * per-player model row (act:model) and the twelve model knobs; "is the cs1.6
-     * model running at all" is answered by 移动源, and by the layer table when the
-     * source says cs1.6 but the enable still reads 0. */
-
-    /* 1.0.46 (docs\65 §9): cs16movement_default_model is NOT a managed parameter any
-     * more.  The movement source is a three-state switch (0 vanilla / 1 cs2 / 2 cs1.6)
-     * that maps 1:1 onto this enum, so a second knob could only ever disagree with it --
-     * measured 2026-12-12 14:26: `sm_cs2u_set cs16movement_default_model 1` while the
-     * source said cs1.6 produced exactly the drift this page exists to remove.
-     * CS2U_ApplyMovementSource() is the only writer; the cs1.6 package still owns the
-     * ConVar itself (CreateConVar default 0), it is just not settable from the menu. */
-
-    /* cs16movement_engine_cap RETIRED from the managed table (docs\81 section 10-11).
-     * It was meant to leave prestrafe headroom on the per-player engine ceiling, but
-     * the licence is now stated as the model RUN TARGET every tick (delivery = cap,
-     * measured: 250 -> 250.0, 320 -> 268.4), so the knob cannot move anything an
-     * admin can feel.  The ConVar is still declared by the cs1.6 package for the
-     * bench (it still writes the m_flMaxspeed property); it is no longer offered in
-     * the menu. */
-
-    /* POP-MODE (docs\66 §5.6): two pops, switchable.  Managed on purpose -- this
-     * is a behaviour choice a player notices, not a measurement knob. */
-    /* The pop's master switch, ABOVE its shape: the owner went looking for
-     * "where do I turn the duck pop on" and there was no row for it -- the
-     * switch existed only as an sm_cvar, and a restart silently put it back to
-     * 0 (which is exactly how "why did the duck pop stop working" happened
-     * tonight, docs\66 §5.11).  Managed now, so it also persists. */
-    p = CS2U_ParamAdd("cs16movement_duck_pop", "Duck pop (0 off / 1 on)", PARAM_TYPE_BOOL, PARAM_ACCESS_ADMIN, PARAM_GROUP_CS16, 0.0, 1.0);
-    p = CS2U_ParamAdd("cs16movement_duck_pop_mode", "Pop lift (0 disp 18u / 1 vel 37u / 2 CS16 18u chain)", PARAM_TYPE_INT, PARAM_ACCESS_ADMIN, PARAM_GROUP_CS16, 0.0, 2.0);
-    /* JUMP GRACE (docs\66 §5.9): the difficulty knob the owner wanted -- it
-     * widens the engine's jump-timing test instead of refusing pops. */
-    p = CS2U_ParamAdd("cs16movement_jump_buffer", "Jump buffer ticks (0 = strict)", PARAM_TYPE_INT, PARAM_ACCESS_ADMIN, PARAM_GROUP_CS16, 0.0, 32.0);
-    /* Sparse ladder on purpose: 0 = strict, 8 = lenient default, 16 = very
-     * generous.  Owner asked for 16 explicitly (2026-12-12). */
-    if (p >= 0)
-    {
-        CS2U_ParamCand(p, "0");
-        CS2U_ParamCand(p, "8");
-        CS2U_ParamCand(p, "16");
-        CS2U_ParamCand(p, "32");
-    }
-    p = CS2U_ParamAdd("cs16movement_accelerate", "Ground accel (P1)", PARAM_TYPE_FLOAT, PARAM_ACCESS_ADMIN, PARAM_GROUP_CS16, 0.0, 20.0);
-    CS2U_ParamCand(p, "4.0"); CS2U_ParamCand(p, "5.0"); CS2U_ParamCand(p, "6.0");
-
-    p = CS2U_ParamAdd("cs16movement_airaccelerate", "Air accel (P2)", PARAM_TYPE_FLOAT, PARAM_ACCESS_ADMIN, PARAM_GROUP_CS16, 0.0, 100.0);
-    CS2U_ParamCand(p, "10.0"); CS2U_ParamCand(p, "12.0"); CS2U_ParamCand(p, "100.0");
-
-    p = CS2U_ParamAdd("cs16movement_aircap", "Air wish cap (P3)", PARAM_TYPE_FLOAT, PARAM_ACCESS_ADMIN, PARAM_GROUP_CS16, 0.0, 100.0);
-    CS2U_ParamCand(p, "30.0"); CS2U_ParamCand(p, "40.0"); CS2U_ParamCand(p, "100.0");
-
-    p = CS2U_ParamAdd("cs16movement_friction", "Ground friction (P4)", PARAM_TYPE_FLOAT, PARAM_ACCESS_ADMIN, PARAM_GROUP_CS16, 0.0, 20.0);
-    CS2U_ParamCand(p, "4.0"); CS2U_ParamCand(p, "5.0"); CS2U_ParamCand(p, "6.0");
-
-    p = CS2U_ParamAdd("cs16movement_stopspeed", "Stop speed (P5)", PARAM_TYPE_FLOAT, PARAM_ACCESS_ADMIN, PARAM_GROUP_CS16, 0.0, 500.0);
-    CS2U_ParamCand(p, "75"); CS2U_ParamCand(p, "80"); CS2U_ParamCand(p, "100");
-
-    p = CS2U_ParamAdd("cs16movement_maxvelocity", "Max velocity (P9)", PARAM_TYPE_FLOAT, PARAM_ACCESS_ADMIN, PARAM_GROUP_CS16, 0.0, 8000.0);
-    CS2U_ParamCand(p, "2000"); CS2U_ParamCand(p, "3500");
-
-    p = CS2U_ParamAdd("cs16movement_jumpspeed", "Jump speed (P13)", PARAM_TYPE_FLOAT, PARAM_ACCESS_ADMIN, PARAM_GROUP_CS16, 0.0, 800.0);
-    CS2U_ParamCand(p, "268.328"); CS2U_ParamCand(p, "270"); CS2U_ParamCand(p, "300");
-
-    p = CS2U_ParamAdd("cs16movement_duckmult", "Duck multiplier (P15)", PARAM_TYPE_FLOAT, PARAM_ACCESS_ADMIN, PARAM_GROUP_CS16, 0.0, 1.0);
-    CS2U_ParamCand(p, "0.333"); CS2U_ParamCand(p, "0.34"); CS2U_ParamCand(p, "0.5");
-
-    p = CS2U_ParamAdd("cs16movement_weapons_enable", "Weapon table (P12)", PARAM_TYPE_BOOL, PARAM_ACCESS_ADMIN, PARAM_GROUP_CS16, 0.0, 1.0);
-    CS2U_ParamCand(p, "0"); CS2U_ParamCand(p, "1");
-
-    /* P6: multiplier only.  The edge TRIGGER is an approximation (physics.sp),
-     * so this value being right is not the same as the behaviour being right. */
-    p = CS2U_ParamAdd("cs16movement_edgefriction", "Edge friction (P6)", PARAM_TYPE_FLOAT, PARAM_ACCESS_ADMIN, PARAM_GROUP_CS16, 1.0, 4.0);
-    CS2U_ParamCand(p, "1.0"); CS2U_ParamCand(p, "2.0"); CS2U_ParamCand(p, "3.0"); CS2U_ParamCand(p, "4.0");
-    /* docs\71: the three 1.0.47 switches, back home.  They were registered in
-     * PARAM_GROUP_LOCAL for four releases because the local-assists page owned them;
-     * that page now carries four ASSIST switches (docs\71) and these three are cs1.6
-     * model knobs, so the group follows the subject again.  Still default 0, still
-     * ignored by nothing -- with them off the model is plain CS 1.6 (docs\62). */
-    p = CS2U_ParamAdd("cs16movement_duck_slide", "Half-duck lift", PARAM_TYPE_BOOL, PARAM_ACCESS_ADMIN, PARAM_GROUP_CS16, 0.0, 1.0);
-    CS2U_ParamCand(p, "0"); CS2U_ParamCand(p, "1");
-    p = CS2U_ParamAdd("cs16movement_duck_air", "Held duck counts in air", PARAM_TYPE_BOOL, PARAM_ACCESS_ADMIN, PARAM_GROUP_CS16, 0.0, 1.0);
-    CS2U_ParamCand(p, "0"); CS2U_ParamCand(p, "1");
-    p = CS2U_ParamAdd("cs16movement_air_duck", "Air duck speed", PARAM_TYPE_BOOL, PARAM_ACCESS_ADMIN, PARAM_GROUP_CS16, 0.0, 1.0);
-    CS2U_ParamCand(p, "0"); CS2U_ParamCand(p, "1");
+    /* ---- 小跳 / Duck pop (1.0.74, player-release) -------------------------
+     * The cs1.6 model page was removed from the menu; its one surviving section is
+     * duck pop, moved to the cs2 movement page under PARAM_GROUP_POP.  These are
+     * the SAME ConVars (same names, same ranges, same settings keys in
+     * cs2unified.cfg): only the menu group moved.  Managed on purpose -- the pop's
+     * master switch is a behaviour choice a player notices, not a measurement knob. */
+    p = CS2U_ParamAdd("cs16movement_duck_pop", "Duck pop (0 off / 1 on)", PARAM_TYPE_BOOL, PARAM_ACCESS_ADMIN, PARAM_GROUP_POP, 0.0, 1.0);
+    p = CS2U_ParamAdd("cs16movement_duck_pop_mode", "Pop lift (0 disp 18u / 1 vel 37u / 2 CS16 18u chain)", PARAM_TYPE_INT, PARAM_ACCESS_ADMIN, PARAM_GROUP_POP, 0.0, 2.0);
 
     /* ---- local-assists page (docs\65 §3.3 / docs\71) -----------------------
      * Four ASSIST switches the owner asked for by name, in two scopes each:
@@ -292,7 +214,8 @@ void CS2U_ParamsInit()
      *
      * Default 0 on all four is the contract, not a placeholder: a server that never
      * touches them behaves exactly like the previous release.  The two pop rows need
-     * `cs16movement_duck_pop 1` (the pop itself, cs1.6 page) -- the page says so. */
+     * `cs16movement_duck_pop 1` (the pop master switch on the cs2 movement page,
+     * PARAM_GROUP_POP) -- the page says so. */
     p = CS2U_ParamAdd("cs16movement_bhop_hold", "Hold-jump bhop", PARAM_TYPE_BOOL, PARAM_ACCESS_ADMIN, PARAM_GROUP_LOCAL, 0.0, 1.0);
     CS2U_ParamCand(p, "0"); CS2U_ParamCand(p, "1");
     p = CS2U_ParamAdd("cs16movement_duck_pop_hold", "Hold-duck pop", PARAM_TYPE_BOOL, PARAM_ACCESS_ADMIN, PARAM_GROUP_LOCAL, 0.0, 1.0);
@@ -307,14 +230,6 @@ void CS2U_ParamsInit()
     p = CS2U_ParamAdd("cs16movement_duck_pop_auto", "Hold-duck pop (all)", PARAM_TYPE_BOOL, PARAM_ACCESS_ADMIN, PARAM_GROUP_LOCAL, 0.0, 1.0);
     CS2U_ParamCand(p, "0"); CS2U_ParamCand(p, "1");
 
-    /* docs\71 moved the three 1.0.47 KZ switches OUT of this group and back to
-     * PARAM_GROUP_CS16, where they belong: they are cs1.6 MODEL knobs (the old
-     * "pay the lift into the jump" approach docs\61 P2 judged wrong, all default 0),
-     * not assists.  Leaving them here cost the 全服 page 165 of its 300 columns and
-     * pushed it onto a second page for rows the owner did not ask for -- and a group
-     * IS a page in this menu (the rule the docs\65 §3.3 note about not borrowing
-     * PARAM_GROUP_CS16 was protecting).  Their rows are still real, on the cs1.6 page.
-     * See CS2U_ParamAddAll()'s cs16 block below for the registration itself. */
 }
 
 int CS2U_ParamAdd(const char[] cvar, const char[] label, int type, int access, int group, float minValue, float maxValue)
@@ -644,18 +559,7 @@ void CS2U_ParamLabelZh(int idx, char[] out, int maxlen)
     else if (StrEqual(cvar, "cs2u_tracer_width"))               strcopy(out, maxlen, "曳光宽度");
     else if (StrEqual(cvar, "cs2u_tracer_life"))                strcopy(out, maxlen, "曳光存活时间");
     else if (StrEqual(cvar, "cs16movement_duck_pop"))            strcopy(out, maxlen, "小跳（0 关 / 1 开）");
-    else if (StrEqual(cvar, "cs16movement_duck_pop_mode"))       strcopy(out, maxlen, "小跳抬升档位（0 位移 18u / 1 速度 37u / 2 CS1.6 链式 18u）");
-    else if (StrEqual(cvar, "cs16movement_jump_buffer"))         strcopy(out, maxlen, "连跳衔接宽限（0 严格 / 8 宽松，空中按跳落地兑现）");
-    else if (StrEqual(cvar, "cs16movement_accelerate"))          strcopy(out, maxlen, "地面加速（P1）");
-    else if (StrEqual(cvar, "cs16movement_airaccelerate"))       strcopy(out, maxlen, "空中加速（P2）");
-    else if (StrEqual(cvar, "cs16movement_aircap"))              strcopy(out, maxlen, "空速帽（P3）");
-    else if (StrEqual(cvar, "cs16movement_friction"))            strcopy(out, maxlen, "地面摩擦（P4）");
-    else if (StrEqual(cvar, "cs16movement_stopspeed"))           strcopy(out, maxlen, "停止速度（P5）");
-    else if (StrEqual(cvar, "cs16movement_maxvelocity"))         strcopy(out, maxlen, "速度上限（P9）");
-    else if (StrEqual(cvar, "cs16movement_jumpspeed"))           strcopy(out, maxlen, "跳跃初速（P13）");
-    else if (StrEqual(cvar, "cs16movement_duckmult"))            strcopy(out, maxlen, "蹲速系数（P15）");
-    else if (StrEqual(cvar, "cs16movement_weapons_enable"))      strcopy(out, maxlen, "武器速度表（P12）");
-    else if (StrEqual(cvar, "cs16movement_edgefriction"))       strcopy(out, maxlen, "边缘摩擦倍率（P6，边缘触发为近似）");
+    else if (StrEqual(cvar, "cs16movement_duck_pop_mode"))       strcopy(out, maxlen, "小跳抬升（0 位移式 18u 基线 / 1 速度式 37u 长窗口 / 2 CS1.6 位移式 18u 可链）");
     /* 1.0.47 (docs\65): the local-assists switches.  The Chinese half says what the
      * switch DOES to a player, because "duck_slide" alone reads like the cs2 crouch
      * slide that docs\61 P2 proved wrong for this purpose. */
@@ -665,9 +569,6 @@ void CS2U_ParamLabelZh(int idx, char[] out, int maxlen)
     else if (StrEqual(cvar, "cs16movement_duck_pop_hold"))       strcopy(out, maxlen, "按住蹲键小跳（个人）");
     else if (StrEqual(cvar, "cs16movement_bhop_auto"))           strcopy(out, maxlen, "按住跳跃连跳（全服）");
     else if (StrEqual(cvar, "cs16movement_duck_pop_auto"))       strcopy(out, maxlen, "按住蹲键小跳（全服）");
-    else if (StrEqual(cvar, "cs16movement_duck_slide"))          strcopy(out, maxlen, "半蹲松键抬升（CJ 计数）");
-    else if (StrEqual(cvar, "cs16movement_duck_air"))            strcopy(out, maxlen, "空中按蹲才算数");
-    else if (StrEqual(cvar, "cs16movement_air_duck"))            strcopy(out, maxlen, "空中蹲速");
     else                                                        strcopy(out, maxlen, g_sParamLabel[idx]);
 }
 

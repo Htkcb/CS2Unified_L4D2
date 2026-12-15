@@ -14,7 +14,6 @@ void CS2U_LinkMarkOptionals()
 {
     /* cs2movement */
     MarkNativeAsOptional("CS2M_CheckParamsReady");
-    MarkNativeAsOptional("CS2M_Cmd_SelfTest");
     MarkNativeAsOptional("CS2M_MoveApplyGlobal");
     MarkNativeAsOptional("CS2M_MoveCheckSlideReadiness");
     MarkNativeAsOptional("CS2M_MoveLicenceEnabled");
@@ -25,10 +24,6 @@ void CS2U_LinkMarkOptionals()
     MarkNativeAsOptional("CS2M_SetWeaponSpeed");
     MarkNativeAsOptional("CS2M_WeaponSpeedLookup");
     MarkNativeAsOptional("CS2M_OnPlayerRunCmd");
-    MarkNativeAsOptional("CS16_ModelAvailable");
-    MarkNativeAsOptional("CS16_ModelName");
-    MarkNativeAsOptional("CS16_ModelOf");
-    MarkNativeAsOptional("CS16_ModelSwitch");
     MarkNativeAsOptional("CS16_OnRunCmd");
     MarkNativeAsOptional("CS16_PrintStatus");
     MarkNativeAsOptional("CS16_ReloadWeaponTable");
@@ -40,7 +35,6 @@ void CS2U_LinkMarkOptionals()
     MarkNativeAsOptional("CS2F_SignaturesValid");
     MarkNativeAsOptional("CS2F_GetWeaponCount");
     MarkNativeAsOptional("CS2F_GetMappedCount");
-    MarkNativeAsOptional("CS2F_GetNativeCount");
     MarkNativeAsOptional("CS2F_VerifySignatures");
     MarkNativeAsOptional("CS2F_GetSigOffset");
     MarkNativeAsOptional("CS2F_GetSigError");

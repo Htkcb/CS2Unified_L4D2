@@ -68,7 +68,6 @@ stock bool CS2F_InfiniteAmmo()
 
 ConVar g_cvCS2FEnable = null;
 ConVar g_cvStrict = null;
-ConVar g_cvCS2FDebug = null;
 ConVar g_cvSpreadMode = null;
 ConVar g_cvSpreadScale = null;
 ConVar g_cvSpreadT50 = null;
@@ -83,7 +82,6 @@ ConVar g_cvSpreadMoveFull = null;
 ConVar g_cvSpreadTickProfile = null;
 ConVar g_cvRecoilMode = null;
 ConVar g_cvRecoilScale = null;
-ConVar g_cvRecoilLog = null;
 ConVar g_cvRecoilDecay = null;
 ConVar g_cvRecoilDecayRate = null;
 ConVar g_cvRecoilDecayDelay = null;
@@ -97,7 +95,6 @@ ConVar g_cvBallisticsMode = null;
 ConVar g_cvBallisticsScale = null;
 ConVar g_cvBallisticsYaw = null;
 ConVar g_cvBallisticsCurve = null;
-ConVar g_cvBallisticsLog = null;
 ConVar g_cvMoveScale = null;
 ConVar g_cvDeterministic = null;
 
@@ -242,7 +239,6 @@ public void CS2F_OnPluginStart()
     CS2F_RecoilInit();
     CS2F_RecoilConfigure(GetConVarInt(g_cvRecoilMode),
                          GetConVarFloat(g_cvRecoilScale),
-                         GetConVarBool(g_cvRecoilLog),
                          GetConVarBool(g_cvRecoilDecay),
                          GetConVarFloat(g_cvRecoilDecayRate),
                          GetConVarFloat(g_cvRecoilDecayDelay),
@@ -253,12 +249,10 @@ public void CS2F_OnPluginStart()
                               GetConVarFloat(g_cvRecoilCurveMin));
     CS2F_RecoilConfigureWrap(GetConVarBool(g_cvRecoilWrap));
     CS2F_BallisticsInit();
-    CS2F_BallisticsConfigureCurve(GetConVarBool(g_cvBallisticsCurve),
-                                 CS2F_RecoilCurveKValue(), CS2F_RecoilCurveRValue(), CS2F_RecoilCurveMinValue());
+    CS2F_BallisticsConfigureCurve(GetConVarBool(g_cvBallisticsCurve));
     CS2F_BallisticsConfigure(GetConVarInt(g_cvBallisticsMode),
                              GetConVarFloat(g_cvBallisticsScale),
-                             GetConVarBool(g_cvBallisticsYaw),
-                             GetConVarBool(g_cvBallisticsLog));
+                             GetConVarBool(g_cvBallisticsYaw));
     CS2F_VerifySignatures();
 
     if (CS2F_ConfigLoadAll())
@@ -279,12 +273,6 @@ public void CS2F_OnPluginStart()
                 "Reload configs/cs2feel/*.cfg (previous table is kept on failure)");
     RegAdminCmd("sm_cs2feel_verify", CS2F_Cmd_Verify, ADMFLAG_ROOT,
                 "Re-run the gamedata/signature guard");
-    RegAdminCmd("sm_cs2feel_spreadtest", CS2F_Cmd_SpreadTest, ADMFLAG_ROOT,
-                "Run the MOD-2 deterministic model self-test");
-    RegAdminCmd("sm_cs2feel_recoiltest", CS2F_Cmd_RecoilTest, ADMFLAG_ROOT,
-                "Run the MOD-3 deterministic mapping self-test");
-    RegAdminCmd("sm_cs2feel_ballisticstest", CS2F_Cmd_BallisticsTest, ADMFLAG_ROOT,
-                "Run the MOD-5 deterministic mapping self-test");
 
     HookConVarChange(g_cvCS2FEnable, CS2F_OnEnableChanged);
     HookConVarChange(g_cvStrict, OnStrictChanged);
@@ -302,7 +290,6 @@ public void CS2F_OnPluginStart()
     HookConVarChange(g_cvSpreadTickProfile, OnSpreadChanged);
     HookConVarChange(g_cvRecoilMode, OnRecoilChanged);
     HookConVarChange(g_cvRecoilScale, OnRecoilChanged);
-    HookConVarChange(g_cvRecoilLog, OnRecoilChanged);
     HookConVarChange(g_cvRecoilDecay, OnRecoilChanged);
     HookConVarChange(g_cvRecoilDecayRate, OnRecoilChanged);
     HookConVarChange(g_cvRecoilDecayDelay, OnRecoilChanged);
@@ -316,7 +303,6 @@ public void CS2F_OnPluginStart()
     HookConVarChange(g_cvBallisticsScale, OnBallisticsChanged);
     HookConVarChange(g_cvBallisticsYaw, OnBallisticsChanged);
     HookConVarChange(g_cvBallisticsCurve, OnBallisticsChanged);
-    HookConVarChange(g_cvBallisticsLog, OnBallisticsChanged);
 
     g_bActive = g_bSigReady && GetConVarBool(g_cvCS2FEnable);
 
@@ -353,8 +339,6 @@ void CS2F_CreateConVars()
     g_cvStrict = CreateConVar("cs2feel_strict", "1",
                  "1 = require every gamedata signature to resolve; 0 = dev mode, essential guard only.",
                  FCVAR_NOTIFY);
-    g_cvCS2FDebug = CreateConVar("cs2feel_debug", "0",
-                 "Verbose logging (0/1).", FCVAR_NOTIFY);
     g_cvSpreadMode = CreateConVar("cs2feel_spread_mode", "0",
                  "MOD-2 mode: 0 = pass-through (native trajectory untouched), 1 = provisional CS2 profile.",
                  FCVAR_NOTIFY);
@@ -394,8 +378,6 @@ void CS2F_CreateConVars()
                  FCVAR_NOTIFY);
     g_cvRecoilScale = CreateConVar("cs2feel_recoil_scale", "1.0",
                  "MOD-3 punch scale applied to the sequence (default 1.0 = CS2 aim amplitude, TV-82; 2.4 was the TV-76 perceptual exaggeration).", FCVAR_NOTIFY);
-    g_cvRecoilLog = CreateConVar("cs2feel_recoil_log", "0",
-                 "Log every MOD-3 shot write (M5-WRITE) for measurement (0/1).", FCVAR_NOTIFY);
     g_cvRecoilDecay = CreateConVar("cs2feel_recoil_decay", "1",
                  "MOD-3 recoil-index recovery (TR-35, TV-71): 1 = CS2 exponential decay, 0 = legacy integer shot counter.",
                  FCVAR_NOTIFY);
@@ -433,8 +415,6 @@ void CS2F_CreateConVars()
                  FCVAR_NOTIFY);
     g_cvBallisticsYaw = CreateConVar("cs2feel_ballistics_yaw", "1",
                  "MOD-5 yaw axis (0 = pitch only; 1 = also yaw; default 1 since TR-49, TV-36 1:1 copyback).", FCVAR_NOTIFY);
-    g_cvBallisticsLog = CreateConVar("cs2feel_ballistics_log", "0",
-                 "Log every MOD-5 shot row (M6-SHOT) for measurement (0/1).", FCVAR_NOTIFY);
     g_cvMoveScale = CreateConVar("cs2feel_move_scale", "1.0",
                  "Movement spread scaling for MOD-4 (reserved; no effect in M3).", FCVAR_NOTIFY);
     g_cvDeterministic = CreateConVar("cs2feel_deterministic", "1",
@@ -477,7 +457,6 @@ public void OnRecoilChanged(ConVar convar, const char[] oldValue, const char[] n
 {
     CS2F_RecoilConfigure(GetConVarInt(g_cvRecoilMode),
                          GetConVarFloat(g_cvRecoilScale),
-                         GetConVarBool(g_cvRecoilLog),
                          GetConVarBool(g_cvRecoilDecay),
                          GetConVarFloat(g_cvRecoilDecayRate),
                          GetConVarFloat(g_cvRecoilDecayDelay),
@@ -487,8 +466,8 @@ public void OnRecoilChanged(ConVar convar, const char[] oldValue, const char[] n
                               GetConVarFloat(g_cvRecoilCurveR),
                               GetConVarFloat(g_cvRecoilCurveMin));
     CS2F_RecoilConfigureWrap(GetConVarBool(g_cvRecoilWrap));
-    LogCore("RECOIL-CONFIG mode=%d scale=%.3f log=%d decay=%d rate=%.3f delay=%.4f curve=%d k=%.3f r=%.2f view=%.3f",
-            CS2F_RecoilMode(), CS2F_RecoilScaleValue(), CS2F_RecoilLogEnabled() ? 1 : 0,
+    LogCore("RECOIL-CONFIG mode=%d scale=%.3f decay=%d rate=%.3f delay=%.4f curve=%d k=%.3f r=%.2f view=%.3f",
+            CS2F_RecoilMode(), CS2F_RecoilScaleValue(),
             CS2F_RecoilDecayEnabled() ? 1 : 0, CS2F_RecoilDecayRateValue(), CS2F_RecoilDecayDelayValue(),
             CS2F_RecoilCurveEnabled() ? 1 : 0, CS2F_RecoilCurveKValue(), CS2F_RecoilCurveRValue(),
             CS2F_RecoilViewScaleValue());
@@ -496,17 +475,13 @@ public void OnRecoilChanged(ConVar convar, const char[] oldValue, const char[] n
 
 public void OnBallisticsChanged(ConVar convar, const char[] oldValue, const char[] newValue)
 {
-    CS2F_BallisticsConfigureCurve(GetConVarBool(g_cvBallisticsCurve),
-                                 CS2F_RecoilCurveKValue(), CS2F_RecoilCurveRValue(), CS2F_RecoilCurveMinValue());
+    CS2F_BallisticsConfigureCurve(GetConVarBool(g_cvBallisticsCurve));
     CS2F_BallisticsConfigure(GetConVarInt(g_cvBallisticsMode),
                              GetConVarFloat(g_cvBallisticsScale),
-                             GetConVarBool(g_cvBallisticsYaw),
-                             GetConVarBool(g_cvBallisticsLog));
-    LogCore("BALLISTICS-CONFIG mode=%d scale=%.3f yaw=%d log=%d",
+                             GetConVarBool(g_cvBallisticsYaw));
+    LogCore("BALLISTICS-CONFIG mode=%d scale=%.3f yaw=%d",
             CS2F_BallisticsMode(), CS2F_BallisticsScaleValue(),
-            CS2F_BallisticsYawEnabled() ? 1 : 0,
-            CS2F_BallisticsLogEnabled() ? 1 : 0,
-        CS2F_BallisticsCurveEnabled() ? 1 : 0);
+            CS2F_BallisticsYawEnabled() ? 1 : 0);
 }
 
 /* ---- MOD-2 runtime path -------------------------------------------------- */
@@ -683,51 +658,6 @@ public Action CS2F_Cmd_Verify(int client, int args)
     return Plugin_Handled;
 }
 
-public Action CS2F_Cmd_SpreadTest(int client, int args)
-{
-    char report[1024];
-    CS2F_SpreadSelfTest(report, sizeof(report));
-    CS2F_Reply(client, "[CS2Feel] %s", report);
-    LogCore("%s", report);
-    CS2F_SpreadPostureSelfTest(report, sizeof(report));
-    CS2F_Reply(client, "[CS2Feel] %s", report);
-    LogCore("%s", report);
-    CS2F_SpreadMoveSelfTest(report, sizeof(report));
-    CS2F_Reply(client, "[CS2Feel] %s", report);
-    LogCore("%s", report);
-    CS2F_SpreadProfileSelfTest(report, sizeof(report));
-    CS2F_Reply(client, "[CS2Feel] %s", report);
-    LogCore("%s", report);
-    return Plugin_Handled;
-}
-
-public Action CS2F_Cmd_RecoilTest(int client, int args)
-{
-    char report[1024];
-    CS2F_RecoilSelfTest(report, sizeof(report));
-    CS2F_Reply(client, "[CS2Feel] %s", report);
-    LogCore("%s", report);
-    CS2F_RecoilDecaySelfTest(report, sizeof(report));
-    CS2F_Reply(client, "[CS2Feel] %s", report);
-    LogCore("%s", report);
-    CS2F_RecoilCurveSelfTest(report, sizeof(report));
-    CS2F_Reply(client, "[CS2Feel] %s", report);
-    LogCore("%s", report);
-    CS2F_RecoilWrapSelfTest(report, sizeof(report));
-    CS2F_Reply(client, "[CS2Feel] %s", report);
-    LogCore("%s", report);
-    return Plugin_Handled;
-}
-
-public Action CS2F_Cmd_BallisticsTest(int client, int args)
-{
-    char report[1024];
-    CS2F_BallisticsSelfTest(report, sizeof(report));
-    CS2F_Reply(client, "[CS2Feel] %s", report);
-    LogCore("%s", report);
-    return Plugin_Handled;
-}
-
 /* ---- reporting ----------------------------------------------------------- */
 
 void CS2F_PrintStatus(int client)
@@ -772,11 +702,10 @@ void CS2F_PrintStatus(int client)
         CS2F_RecoilCurveMinValue());
 
     CS2F_Reply(client,
-        "[CS2Feel] BALLISTICS mode=%d scale=%.3f yaw=%d log=%d curve=%d",
+        "[CS2Feel] BALLISTICS mode=%d scale=%.3f yaw=%d curve=%d",
         CS2F_BallisticsMode(),
         CS2F_BallisticsScaleValue(),
         CS2F_BallisticsYawEnabled() ? 1 : 0,
-        CS2F_BallisticsLogEnabled() ? 1 : 0,
         CS2F_BallisticsCurveEnabled() ? 1 : 0);
 
     /* P0-1: which channel writes m_vecPunchAngle, and whether it was verified.
@@ -828,6 +757,4 @@ void LogCore(const char[] fmt, any ...)
     char msg[512];
     VFormat(msg, sizeof(msg), fmt, 2);
     PrintToServer("[CS2Feel] %s", msg);
-    if (g_cvCS2FDebug != null && GetConVarBool(g_cvCS2FDebug))
-        LogMessage("[CS2Feel] %s", msg);
 }

@@ -9,12 +9,16 @@
     <CLIENT_DIR>, $env:CS2U_RCON_PASSWORD, STEAM_1:0:xxxxxx and 127.0.0.1 are
     deliberately not matched.
 
+    Use -ZipPath <archive.zip> to scan text members inside a release archive
+    instead of the working tree. Archive paths are reported as entry:line.
+
     Exit 0 = clean, exit 1 = findings, exit 2 = scanner failure.
     The scanner itself is excluded from the walk so its rule table is not a hit.
 #>
 [CmdletBinding()]
 param(
-    [string]$Root = ''
+    [string]$Root = '',
+    [string]$ZipPath = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -49,6 +53,42 @@ $files = Get-ChildItem -LiteralPath $Root -Recurse -File -Force | Where-Object {
 }
 $compiled = @{}
 foreach ($k in $rules.Keys) { $compiled[$k] = [regex]::new($rules[$k], [System.Text.RegularExpressions.RegexOptions]::IgnoreCase) }
+
+if ($ZipPath) {
+    $resolvedZip = (Resolve-Path -LiteralPath $ZipPath).Path
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zip = [System.IO.Compression.ZipFile]::OpenRead($resolvedZip)
+    $zipHits = New-Object System.Collections.Generic.List[string]
+    $zipScanned = 0
+    try {
+        foreach ($entry in $zip.Entries) {
+            if (-not $entry.Name) { continue }
+            $ext = [System.IO.Path]::GetExtension($entry.Name).ToLowerInvariant()
+            if ($textExt -notcontains $ext) { continue }
+            $reader = New-Object System.IO.StreamReader($entry.Open(), [System.Text.Encoding]::UTF8, $true)
+            try { $text = $reader.ReadToEnd() } finally { $reader.Dispose() }
+            $zipScanned++
+            $lines = $text -split "`r?`n"
+            for ($i = 0; $i -lt $lines.Count; $i++) {
+                foreach ($k in $rules.Keys) {
+                    if ($compiled[$k].IsMatch($lines[$i])) {
+                        $zipHits.Add(("{0}:{1}: {2}" -f $entry.FullName, ($i + 1), $k))
+                        break
+                    }
+                }
+            }
+        }
+    }
+    finally { $zip.Dispose() }
+    if ($zipHits.Count -gt 0) {
+        Write-Host ("SENSITIVE-SCAN ZIP FAIL ({0} finding(s) in {1} text members):" -f $zipHits.Count, $zipScanned) -ForegroundColor Red
+        $zipHits | Select-Object -First 80 | ForEach-Object { Write-Host ("  {0}" -f $_) -ForegroundColor Red }
+        if ($zipHits.Count -gt 80) { Write-Host ("  ... {0} more" -f ($zipHits.Count - 80)) }
+        exit 1
+    }
+    Write-Host ("SENSITIVE-SCAN ZIP PASS ({0} text members, {1} rules, archive {2})" -f $zipScanned, $rules.Count, (Split-Path -Leaf $resolvedZip))
+    exit 0
+}
 
 $hits = New-Object System.Collections.Generic.List[string]
 $scanned = 0

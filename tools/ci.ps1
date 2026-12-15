@@ -6,7 +6,8 @@
     This public gate needs only Windows PowerShell 5.1, a SourceMod 1.12
     compiler and this repository. It runs the hygiene scanner and tools\verify.ps1
     (which compiles cs2unified.smx, cs2movement.smx and cs2feel.smx, then checks
-    the split-plugin contracts).
+    the split-plugin contracts), plus the player-release build gate (spcomp -E
+    and the removed-instrumentation scan).
 
     Runtime server tests are intentionally separate: they require an L4D2
     dedicated server and are documented in docs\03_验证与运行.md. No private
@@ -66,6 +67,17 @@ $v = Invoke-Captured 'powershell.exe' $vargs
 Write-Host $v.stdout.TrimEnd()
 if ($v.stderr.Trim()) { Write-Host $v.stderr.TrimEnd() }
 if ($v.exit -ne 0) { $ok = $false }
+
+if ($v.exit -eq 0) {
+    Write-Host '== player release build gate =='
+    $rargs = @('-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $repo 'tools\build_release.ps1'))
+    if ($CompilerPath) { $rargs += @('-CompilerPath', $CompilerPath) }
+    if ($IncludePath)  { $rargs += @('-IncludePath', $IncludePath) }
+    $r = Invoke-Captured 'powershell.exe' $rargs
+    Write-Host $r.stdout.TrimEnd()
+    if ($r.stderr.Trim()) { Write-Host $r.stderr.TrimEnd() }
+    if ($r.exit -ne 0) { $ok = $false }
+}
 
 if ($ok) {
     Write-Host 'CI PASS'

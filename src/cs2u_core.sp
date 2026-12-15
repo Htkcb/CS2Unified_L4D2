@@ -21,8 +21,6 @@ void CS2U_Log(const char[] fmt, any ...)
     char buf[512];
     VFormat(buf, sizeof(buf), fmt, 2);
     LogMessage("%s", buf);
-    if (g_cvUDebug != null && GetConVarBool(g_cvUDebug))
-        PrintToServer("%s %s", CS2U_PREFIX, buf);
 }
 
 void CS2U_ActionLog(const char[] fmt, any ...)
@@ -151,8 +149,6 @@ void CS2U_OnPluginStart()
     g_cvUEnable = CreateConVar("cs2u_enable", "1",
         "Master switch for the unified management layer (menu/config). The upstream feel/movement layers keep their own switches.",
         FCVAR_NOTIFY, true, 0.0, true, 1.0);
-    g_cvUDebug = CreateConVar("cs2u_debug", "0",
-        "Verbose unified-layer logging (0/1).", FCVAR_NOTIFY, true, 0.0, true, 1.0);
     g_cvUMenuChatAlias = CreateConVar("cs2u_menu_chat_alias", "0",
         "0 = only !cs2u is the chat entry (recommended; SourceMod maps !cs2u to sm_cs2u). 1 = also intercept !menu / !c2u for servers where those names are free.",
         FCVAR_NOTIFY, true, 0.0, true, 1.0);
@@ -190,14 +186,12 @@ void CS2U_OnPluginStart()
         FCVAR_NOTIFY, true, 0.0, true, 1.0);
 
     /* 1.0.45 (docs\56): the server-wide movement source -- the ONE switch the root
-     * page's first row drives. It is written first and then fanned out onto the
-     * two per-package enables by CS2U_ApplyMovementSource(), so "cs2 / cs1.6 /
-     * vanilla" can never end up half-applied. Managed like every other cvar, which
-     * is also what makes "point at one and it stays" true: the value rides the
-     * persisted table, there is no separate save step. */
+     * page's first row drives.  1.0.76 (player-release): cs1.6 left the cycle;
+     * 0 = vanilla / 1 = cs2.  CS2U_ApplyMovementSource() derives the package
+     * enables (including cs16movement_enable from the duck-pop prerequisite). */
     g_cvUMovementSource = CreateConVar("cs2u_movement_source", "1",
-        "Server-wide movement source: 0 = vanilla engine movement (both models off), 1 = cs2 model, 2 = CS 1.6 model (also forces cs16movement_default_model 2). Persisted in the unified config.",
-        FCVAR_NOTIFY, true, 0.0, true, 2.0);
+        "Server-wide movement source: 0 = vanilla engine movement, 1 = cs2 model. Old value 2 (cs1.6) migrates to 1 at load.",
+        FCVAR_NOTIFY, true, 0.0, true, 1.0);
 
     CS2U_VisualInit();
     CS2U_ParamsInit();
@@ -246,12 +240,6 @@ void CS2U_OnPluginStart()
         "Reload configs/cs2unified/cs2unified.cfg (previous tables are kept on failure).");
     RegAdminCmd("sm_cs2u_rollback", Cmd_Rollback, ADMFLAG_ROOT,
         "Restore the 53 values captured before the last parameter change.");
-    RegAdminCmd("sm_cs2u_diag", Cmd_Diag, ADMFLAG_ROOT,
-        "Run the unified diagnostics (gamedata, signatures, module status).");
-    RegAdminCmd("sm_cs2u_menuruler", Cmd_MenuRuler, ADMFLAG_ROOT,
-                "Open one of three row-budget rulers (0 = 9 rows, 1 = 7 rows + pager, 2 = today's 2-line title). Screenshot the panel: the last fully drawn row number is the budget.");
-    RegAdminCmd("sm_cs2u_menudump", Cmd_MenuDump, ADMFLAG_ROOT,
-        "Dump the eight menu pages to the server console (no client needed; static acceptance).");
 }
 
 /* docs\56 section 3: the three-state source, written onto the two package
@@ -290,41 +278,102 @@ void CS2U_SourceSetModel(int want)
     CS2U_Log("SOURCE-MODEL %d -> %d (derived from cs2u_movement_source)", cur, want);
 }
 
+/* 1.0.76 (player-release): duck pop needs the cs1.6 layer even when the movement
+ * source is cs2.  The source stays the ONE writer of cs16movement_enable; it now
+ * derives that enable from "duck pop on" instead of forcing it off under cs2. */
+bool CS2U_DuckPopOn()
+{
+    ConVar pop = FindConVar("cs16movement_duck_pop");
+    return (pop != null && GetConVarBool(pop));
+}
+
 void CS2U_ApplyMovementSource(int source)
 {
     ConVar mv = FindConVar("cs2movement_enable");
     ConVar cs16 = FindConVar("cs16movement_enable");
 
-    /* 1.0.46 (docs\65 §9): the source writes the GLOBAL DEFAULT MODEL too, not just the
-     * two enables.  Before this, switching to cs2 left default_model at 2 (cs16), so
-     * every fresh join carried a cs16 intent that the enable then had to veto -- one
-     * CS16-MODEL-DEGRADED line per connection, and a "which model am I on?" question the
-     * menu could not answer.  The three states map 1:1 onto the model enum:
-     *   0 vanilla  -> 0 baseline
-     *   1 cs2      -> 1 cs2
-     *   2 cs1.6    -> 2 cs1.6
-     * With the per-player table retired (same docs page) this makes "what the server
-     * runs" and "what a player gets" the same number. */
+    /* 1.0.76: cs1.6 left the source cycle.  A runtime cvar still at 2 (direct
+     * sm_cvar, old file before its load-time migration) is normalized to cs2 and
+     * reported once, with the same SOURCE-MIGRATE line the config loader writes. */
     if (source == 2)
     {
-        if (mv != null)    SetConVarInt(mv, 1);
-        if (cs16 != null)  SetConVarInt(cs16, 1);
-        CS2U_SourceSetModel(2);
+        source = 1;
+        if (g_cvUMovementSource != null && GetConVarInt(g_cvUMovementSource) == 2)
+        {
+            SetConVarInt(g_cvUMovementSource, 1);
+            CS2U_Log("SOURCE-MIGRATE cs2u_movement_source 2 -> 1 (cs1.6 source removed in %s)",
+                     CS2U_VERSION);
+        }
     }
-    else if (source == 1)
+
+    bool popOn = CS2U_DuckPopOn();
+    int cs16Want = popOn ? 1 : 0;
+
+    if (source == 1)
     {
         if (mv != null)    SetConVarInt(mv, 1);
-        if (cs16 != null)  SetConVarInt(cs16, 0);
+        if (cs16 != null)
+        {
+            int cur = GetConVarInt(cs16);
+            SetConVarInt(cs16, cs16Want);
+            if (cur != cs16Want && popOn)
+                CS2U_PopPrereqLog(1, LibraryExists("dhooks"), g_bEngineLink);
+            else if (cur != cs16Want && !popOn)
+                CS2U_Log("POP-PREREQ duck_pop=0 -> cs16movement_enable=0 (source=1)");
+        }
         CS2U_SourceSetModel(1);
     }
     else
     {
         if (mv != null)    SetConVarInt(mv, 0);
-        if (cs16 != null)  SetConVarInt(cs16, 0);
+        if (cs16 != null)
+        {
+            int cur = GetConVarInt(cs16);
+            SetConVarInt(cs16, cs16Want);
+            if (cur != cs16Want && popOn)
+                CS2U_PopPrereqLog(0, LibraryExists("dhooks"), g_bEngineLink);
+            else if (cur != cs16Want && !popOn)
+                CS2U_Log("POP-PREREQ duck_pop=0 -> cs16movement_enable=0 (source=0)");
+        }
         CS2U_SourceSetModel(0);
     }
 
     CS2U_PublishJumpHeight(source);
+}
+
+/* One LOG line for the prerequisite fan-out, visible to operators when duck pop
+ * turns the cs1.6 layer on (or cannot, because dhooks/the package is missing). */
+void CS2U_PopPrereqLog(int source, bool dhooks, bool pkg)
+{
+    if (dhooks && pkg)
+        CS2U_Log("POP-PREREQ auto-enable cs16movement_enable=1 source=%d duck_pop=1 dhooks=1 package=1 (cs16 layer live)",
+                 source);
+    else
+        CS2U_Log("POP-PREREQ-BLOCKED duck_pop=1 source=%d cs16movement_enable=1 dhooks=%d package=%d (cs16 layer dead: dependency missing)",
+                 source, dhooks ? 1 : 0, pkg ? 1 : 0);
+}
+
+/* Menu/console echo for the same action: tells the caller what was auto-enabled
+ * and the current state of the layer it feeds.  CS2U_LayersRefresh() is called
+ * first so the line is true at the moment the menu re-renders. */
+void CS2U_PopPrereqReply(int client, bool on)
+{
+    if (!on)
+    {
+        CS2U_Reply(client, "小跳已关 / duck pop off：cs16movement_enable=%d（层回到关闭）",
+                   CS2U_CvInt("cs16movement_enable"));
+        return;
+    }
+    CS2U_LayersRefresh();
+    char line[192];
+    CS2U_LayersLine(CS2U_LAYER_CS16, line, sizeof(line));
+    bool dhooks = LibraryExists("dhooks") && g_bEngineLink;
+    if (CS2U_LayerIsLive(CS2U_LAYER_CS16))
+        CS2U_Reply(client, "小跳前置已自动开启 / pop prereqs on: cs16movement_enable=%d dhooks=%d package=%d; %s",
+                   CS2U_CvInt("cs16movement_enable"), dhooks ? 1 : 0, g_bEngineLink ? 1 : 0, line);
+    else
+        CS2U_Reply(client, "小跳前置未满足 / pop prereqs BLOCKED: cs16movement_enable=%d dhooks=%d package=%d; %s",
+                   CS2U_CvInt("cs16movement_enable"), dhooks ? 1 : 0, g_bEngineLink ? 1 : 0, line);
 }
 
 /* docs\72 §六: keep the client module's jump-height patch in step with the source.
@@ -489,6 +538,10 @@ void CS2U_OnPluginEnd()
 
 void CS2U_ReconcileMovement()
 {
+    /* 1.0.76 (player-release): every edit/reload path lands here; re-derive the
+     * two enables from the source + duck pop so turning duck pop on enables the
+     * cs1.6 layer (and turning it off drops it) without a second writer. */
+    CS2U_ApplyMovementSource(g_cvUMovementSource != null ? GetConVarInt(g_cvUMovementSource) : 1);
     if (!CS2U_CvBool("cs2movement_enable"))
         return;
     if (!CS2U_CvBool("cs2movement_apply_global"))
@@ -741,10 +794,15 @@ public Action Cmd_Set(int client, int args)
          || StrEqual(cvar, "cs16movement_enable", false)
          || StrEqual(cvar, "cs16movement_default_model", false))
         {
-            CS2U_Reply(client, "'%s' 由「移动源」管理 / owned by cs2u_movement_source（0 原版 / 1 cs2 / 2 cs1.6）：sm_cs2u_set cs2u_movement_source <0-2>", cvar);
+            CS2U_Reply(client, "'%s' 由「移动源」管理 / owned by cs2u_movement_source（0 原版 / 1 cs2）：sm_cs2u_set cs2u_movement_source <0-1>", cvar);
             return Plugin_Handled;
         }
         CS2U_Reply(client, "Unknown managed parameter '%s'. Use sm_cs2u_status for the list.", cvar);
+        return Plugin_Handled;
+    }
+    if (StrEqual(cvar, "cs2u_movement_source", false) && StrEqual(value, "2", false))
+    {
+        CS2U_Reply(client, "cs1.6 移动源已移除 / cs1.6 source removed：请用 1 (cs2) 或 0 (原版)；旧配置里的 2 加载时会自动迁到 1");
         return Plugin_Handled;
     }
     if (!CS2U_ParamCanEdit(client, idx))
@@ -786,11 +844,13 @@ public Action Cmd_Set(int client, int args)
     if (StrEqual(cvar, "cs2u_movement_source", false))
     {
         CS2U_ApplyMovementSource(CS2U_CvInt("cs2u_movement_source"));
-        CS2U_Reply(client, "移动源已应用 / source applied（两包 enable 已按三态表写入）");
+        CS2U_Reply(client, "移动源已应用 / source applied（两包 enable 已按两态表写入）");
     }
 
     CS2U_ActionLog("set cvar=%s value=%s by=%d", cvar, value, client);
     CS2U_ReconcileMovement();
+    if (StrEqual(cvar, "cs16movement_duck_pop", false))
+        CS2U_PopPrereqReply(client, StrEqual(value, "1"));
     return Plugin_Handled;
 }
 
@@ -802,7 +862,7 @@ public Action Cmd_Preset(int client, int args)
      * one is now a deliberate act through the movement source or the parameter rows.
      * (sm_cs2u_presets got the same treatment in 1.0.45: it now answers with
      * directions instead of names, because the container it listed is gone.) */
-    CS2U_Reply(client, "预设已移除 / presets removed：请用「移动源 / Movement source」三选一（cs2 / cs1.6 / 原版），或逐项调参");
+    CS2U_Reply(client, "预设已移除 / presets removed：请用「移动源 / Movement source」二选一（cs2 / 原版），或逐项调参");
     return Plugin_Handled;
 }
 
@@ -853,91 +913,6 @@ public Action Cmd_Rollback(int client, int args)
         CS2U_Reply(client, "%s", msg);
     else
         CS2U_Reply(client, "Rollback failed: %s", msg);
-    return Plugin_Handled;
-}
-
-public Action Cmd_Diag(int client, int args)
-{    CS2U_PrintStatus(client);
-
-    /* Slide gate breakdown: the status line says ready=0, this says which gate
-     * is the one blocking it (all of them are ANDed in
-     * CS2M_MoveDuckSpeedEnabled). */
-    CS2U_Reply(client, "slide gates: hook=%d enable=%d duck_speed=%d weapon_speed_mode=%d write_props=%d speed_enforce=%d (all required)",
-               CS2UE_CheckParamsReady() ? 1 : 0,
-               CS2U_CvInt("cs2movement_enable"),
-               CS2U_CvInt("cs2movement_duck_speed"),
-               CS2U_CvInt("cs2movement_weapon_speed_mode"),
-               CS2U_CvInt("cs2movement_write_props"),
-               CS2U_CvInt("cs2movement_speed_enforce"));
-
-    char path[PLATFORM_MAX_PATH];
-    BuildPath(Path_SM, path, sizeof(path), "gamedata/l4d2_cs2feel.txt");
-    CS2U_Reply(client, "gamedata l4d2_cs2feel.txt: %s", FileExists(path) ? "present" : "MISSING");
-    BuildPath(Path_SM, path, sizeof(path), "gamedata/cs2movement.txt");
-    CS2U_Reply(client, "gamedata cs2movement.txt: %s", FileExists(path) ? "present" : "MISSING");
-    CS2U_ConfigPath(path, sizeof(path));
-    CS2U_Reply(client, "config: %s", path);
-    CS2U_Reply(client, "feel config: weapons=%d mapped=%d native=%d",
-               CS2FE_WeaponCount(), CS2FE_MappedCount(), CS2FE_NativeCount());
-    if (!CS2FE_SignaturesValid())
-    {
-        char sigErr[192];
-        CS2FE_SigError(sigErr, sizeof(sigErr));
-        CS2U_Reply(client, "feel signature error: %s", sigErr);
-    }
-    return Plugin_Handled;
-}
-
-public Action Cmd_MenuRuler(int client, int args)
-{
-    int shape = 0;
-    if (args >= 1)
-        shape = GetCmdArgInt(1);
-    if (shape < 0 || shape > 2)
-        shape = 0;
-
-    /* Console/RCON has no screen, so the row budget can only be measured on a real
-     * client.  ROOT may name one (`sm_cs2u_menuruler 0 #2`) -- otherwise the reply
-     * says plainly that nothing was displayed instead of claiming success. */
-    int target = client;
-    if (args >= 2)
-    {
-        if (!CheckCommandAccess(client, "sm_cs2u_menuruler_other", ADMFLAG_ROOT))
-        {
-            CS2U_Reply(client, "指名目标需要 ROOT / naming a target needs ROOT");
-            return Plugin_Handled;
-        }
-        char arg[16];
-        GetCmdArg(2, arg, sizeof(arg));
-        char idbuf[16];
-        strcopy(idbuf, sizeof(idbuf), arg);
-        if (idbuf[0] == '#')
-            target = GetClientOfUserId(StringToInt(idbuf[1]));
-        else
-            target = StringToInt(arg);
-    }
-
-    int kind = GetCmdArgInt(1);
-    if (args >= 2 && kind < 0) kind = shape;
-    if (shape < 0 || shape > 2)
-        shape = 0;
-
-    if (target <= 0 || !IsClientInGame(target))
-    {
-        CS2U_Reply(client, "ruler %d / 3 NOT shown -- no client (控制台没有屏幕，用 `sm_cs2u_menuruler %d #<userid>`)",
-                   shape + 1, shape);
-        return Plugin_Handled;
-    }
-    CS2U_MenuRuler(target, shape);
-    CS2U_Reply(client, "ruler %d / 3 opened for client %d -- the last FULL row number is the budget",
-               shape + 1, target);
-    return Plugin_Handled;
-}
-
-public Action Cmd_MenuDump(int client, int args)
-{
-    CS2U_MenuDumpAll();
-    CS2U_Reply(client, "menu dump: 8 contexts written to the server console");
     return Plugin_Handled;
 }
 

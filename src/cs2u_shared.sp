@@ -38,15 +38,12 @@ enum
      * "水面减速" header instead of filing it under "速度与模型".  It still
      * renders inside CS2U_CTX_MOVE; groups only decide ordering and headers. */
     PARAM_GROUP_WATER = 4,
-    /* 1.0.20 step 4: the CS 1.6 model's knobs.  Same rule -- a header on the
-     * movement page, not a new menu context (menu.cfg only orders the seven
-     * documented contexts). */
-    PARAM_GROUP_CS16 = 5,
-    /* 1.0.47 (docs\65): the local-assists page owns its three switches in their own
-     * group instead of borrowing PARAM_GROUP_CS16.  A borrowed group would append
-     * them to the cs1.6 page as well (CS2U_OrderAppendMissing walks by group), and
-     * one switch with a row on two pages is one switch a reader can leave in two
-     * different states. */
+    /* 1.0.74 (player-release): "小跳 / Duck pop" is its own section on the cs2
+     * movement page.  The cs1.6 model page is gone from the menu; only the pop
+     * master switch and its lift mode moved here, under PARAM_GROUP_POP. */
+    PARAM_GROUP_POP = 5,
+    /* 1.0.47 (docs\65): the local-assists page owns its own switches in their own
+     * group.  One group per page keeps each switch with a single owner. */
     PARAM_GROUP_LOCAL = 6
 };
 
@@ -59,7 +56,6 @@ enum
 /* ---- unified ConVars ----------------------------------------------------- */
 ConVar g_cvUVersion = null;
 ConVar g_cvUEnable = null;
-ConVar g_cvUDebug = null;
 ConVar g_cvUMenuChatAlias = null;
 ConVar g_cvULogActions = null;
 ConVar g_cvUSimpleMode = null;      /* 1 = easy menu for non-technical admins */
@@ -116,20 +112,18 @@ bool g_bSnapSuppressed = false;
  * file is truncated by ReadFileString and then rejected by the section check. */
 char g_sConfigText[49152];
 
-/* 1.0.46 (docs\65 §8): what one act: row did.  Shared because the menu handler and
- * the RCON probe (sm_cs2u_menusel) must agree on the answer, and cs2u_env.sp is
- * included before cs2u_menu.sp. */
+/* 1.0.46 (docs\65 §8): what one act: row did.  Shared because cs2u_env.sp is
+ * included before cs2u_menu.sp, so the three states cannot live in the later file. */
 #define CS2U_ACT_NONE      0   /* no branch matched -> the caller must LOG it */
 #define CS2U_ACT_DONE      1   /* action ran; re-render the current page */
 #define CS2U_ACT_SWITCHED  2   /* action opened another page; do not re-render this one */
 
 /* ---- menu layout / auth (cs2u_layout.sp, cs2u_auth.sp) ------------------- */
 
-#define CS2U_CTX_COUNT          8
-/* 64, not 40: the movement page alone carries 26 stored keys + 14 appended
- * managed parameters + 3 code-owned act rows = 43.  At 40 the cap silently ate
- * act:model, so the cs1.6 model row never rendered (docs\38 §8).  Overflow now
- * logs MENU-ORDER-FULL -- see CS2U_OrderPush. */
+#define CS2U_CTX_COUNT          7
+/* 64, not 40: the movement page alone carries a long stored order plus appended
+ * managed parameters and act rows.  At 40 the cap silently ate a row
+ * (docs\38 §8).  Overflow now logs MENU-ORDER-FULL -- see CS2U_OrderPush. */
 #define CS2U_MAX_ORDER         64
 #define CS2U_ITEM_KEY_LEN      48
 #define CS2U_MAX_AUTH_STEAM    64
@@ -148,17 +142,9 @@ enum
     CS2U_CTX_LOCAL,
     CS2U_CTX_FEEL,
     CS2U_CTX_MOVE,
-    /* 1.0.38: the CS 1.6 movement model gets its own page.  It was a group on the
-     * movement page (1.0.20 step 4), and that made a second movement model read
-     * as a subsection of the first -- 13 knobs and a five-state switch filed
-     * under "速度与模型".  At runtime the two are peers: exactly one of them
-     * writes per client per tick (cs2unified.sp dispatches on
-     * CS16_ShouldTakeOver).  So they are peers in the menu too.
-     * The dependency that IS real runs one way -- cs16 borrows cs2movement's
-     * per-player ceiling channel (the `needs` column in cs2u_layers.sp, and
-     * CS2M_MoveSetSpeedLicence) -- which is why this page's knobs are gated on
-     * the cs16 layer rather than on the movement one. */
-    CS2U_CTX_CS16,
+    /* 1.0.74 (player-release): the CS 1.6 model page is removed from the menu.
+     * Its one surviving section (duck pop: master switch + lift mode) lives on
+     * CS2U_CTX_MOVE under PARAM_GROUP_POP. */
     CS2U_CTX_VISUAL,
     CS2U_CTX_STATUS,
     CS2U_CTX_CONFIG
@@ -214,7 +200,7 @@ float g_fConfirmAt[MAXPLAYERS + 1];
 #define CS2U_TEAM_INFECTED 3
 
 ConVar g_cvUFeelSurvivorOnly = null;
-/* 1.0.45 (docs\56): the server-wide movement source (0 vanilla / 1 cs2 / 2 cs1.6).
+/* 1.0.45 (docs\56): the server-wide movement source (1.0.76: 0 vanilla / 1 cs2).
  * Declared here with the other management handles so cs2u_core.sp can create it
  * before anything reads it. */
 ConVar g_cvUMovementSource = null;

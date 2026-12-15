@@ -495,7 +495,7 @@ bool CS2U_EnvUndo(int client, char[] msg, int msgLen)
 
     /* Count both channels: a profile-only adaptation restored exactly one
      * value (the spread tick profile), and the old message claimed "0 values"
-     * for it -- found by replaying apply->undo through sm_cs2u_menusel (1.0.15). */
+     * for it -- found by replaying apply->undo through the menu dispatcher (1.0.15). */
     int items = g_iEnvUndoItems + (g_bEnvUndoProfile ? 1 : 0);
     CS2U_EnvRestoreUndo();
 
@@ -637,12 +637,6 @@ void CS2U_EnvInit()
 {
     RegAdminCmd("sm_cs2u_env", Cmd_Env, ADMFLAG_ROOT,
                 "Usage: sm_cs2u_env [status|preview|apply|undo|clear]  -- probe this server's tick environment and align the tick-dependent values (preview is mandatory before apply).");
-    /* Regression surface: feeds a raw menu row id through the SAME dispatcher the
-     * menu uses.  1.0.13 shipped a dispatcher that split "env.preview:0" by ':'
-     * and silently did nothing for every action row; without a client there was
-     * no way to catch it. */
-    RegAdminCmd("sm_cs2u_menusel", Cmd_MenuSel, ADMFLAG_ROOT,
-                "Usage: sm_cs2u_menusel <info>  -- run ONE menu row through the real dispatcher (env.* / act:<id> / cyc:<idx>), no client needed. See docs\65 section 8.");
 
     CS2U_EnvProbe();
     CS2U_Log("ENV-PROBE hz=%.2f interval=%.6f dedicated=%d maxplayers=%d players=%d band=%d profile_cvar=%d profile_resolved=%d profile_carried=%d",
@@ -652,84 +646,6 @@ void CS2U_EnvInit()
     /* Late load / fresh start: the stored adaptation must be in effect before
      * the first map, not 0.5 s after the first cfg executes. */
     CS2U_EnvApplyStored();
-}
-
-public Action Cmd_MenuSel(int client, int args)
-{
-    if (!CS2U_IsEnabled())
-    {
-        CS2U_Reply(client, "Management layer is disabled (cs2u_enable 0).");
-        return Plugin_Handled;
-    }
-    if (!CS2U_AuthCheck(client, "menusel"))
-        return Plugin_Handled;
-
-    if (args < 1)
-    {
-        CS2U_Reply(client, "用法 / Usage: sm_cs2u_menusel <info>   (env.* / act:<id> / cyc:<idx>)");
-        return Plugin_Handled;
-    }
-
-    char info[64];
-    GetCmdArg(1, info, sizeof(info));
-
-    /* 1.0.46 (docs\65 §8), measured the hard way: over RCON an argument containing
-     * ':' arrives TRUNCATED at the colon -- `sm_cs2u_menusel act:auth_log` reaches this
-     * function as "act" (reproduced 2026-12-12 13:31; `say hello:world` arrives whole,
-     * so it is the command-argument layer, not the RCON transport).  The two-word form
-     * `sm_cs2u_menusel act auth_log` is therefore the supported spelling for RCON;
-     * the single-word form stays for env rows, whose ids use a dot. */
-    if (args >= 2)
-    {
-        char kind[16], rest[48];
-        GetCmdArg(1, kind, sizeof(kind));
-        GetCmdArg(2, rest, sizeof(rest));
-        if (StrEqual(kind, "act", false))        Format(info, sizeof(info), "act:%s", rest);
-        else if (StrEqual(kind, "cyc", false))   Format(info, sizeof(info), "cyc:%s", rest);
-        else if (StrEqual(kind, "env", false))   Format(info, sizeof(info), "env.%s", rest);
-    }
-
-    /* 1.0.46 (docs\65 §8): one entry point for the three row kinds that DO something,
-     * so a single RCON sweep can answer "does every row of the menu actually do
-     * something?" without a human clicking 100 rows.  It runs the SAME code the menu
-     * uses -- CS2U_EnvAction for env rows, CS2U_DispatchAct for act rows,
-     * CS2U_ApplyParamCycle for cyc rows -- which is the whole point: a probe that had
-     * its own copy of the switch would prove nothing about the menu. */
-    if (StrContains(info, "env.", false) == 0)
-    {
-        if (!CS2U_EnvAction(client, info, false))
-            CS2U_Reply(client, "没有这一行 / unknown row: '%s'", info);
-        return Plugin_Handled;
-    }
-
-    if (StrContains(info, "act:", false) == 0)
-    {
-        char id[32];
-        strcopy(id, sizeof(id), info[4]);
-        int colon = StrContains(id, ":");
-        if (colon >= 0)
-            id[colon] = '\0';
-        int acted = CS2U_DispatchAct(client, id);
-        if (acted == CS2U_ACT_NONE)
-        {
-            /* The line a real click would have lost silently. */
-            CS2U_NoteUnhandled(client, "menusel", info);
-            CS2U_Reply(client, "没有分支 / no branch: '%s'（已记 MENU-UNHANDLED）", info);
-        }
-        else
-            CS2U_Reply(client, "%s -> 已执行 / ran", info);
-        return Plugin_Handled;
-    }
-
-    if (StrContains(info, "cyc:", false) == 0)
-    {
-        CS2U_ApplyParamCycle(client, StringToInt(info[4]));
-        CS2U_Reply(client, "%s -> 已循环 / cycled", info);
-        return Plugin_Handled;
-    }
-
-    CS2U_Reply(client, "这一行不是可执行行 / not an action row: '%s'（env.* / act:<id> / cyc:<idx> 才有动作）", info);
-    return Plugin_Handled;
 }
 
 public Action Cmd_Env(int client, int args)

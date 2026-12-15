@@ -15,14 +15,13 @@
  *       {
  *           "advanced_default" "0"
  *           "default_preset" "cs2_full"
- *           "order.local"   "act:bhop_bind,act:cj_auto,cvar:cs16movement_duck_slide,..."
+ *           "order.local"   "act:bhop_bind,act:cj_auto,cvar:cs16movement_bhop_hold,..."
  *           "order.feel"    "act:recoil,act:bmode,cvar:cs2feel_enable,..."
- *           "order.move"    "act:slide_tier,cvar:cs2movement_crouch_slide,..."
- *           "order.cs16"    "act:model,cvar:cs16movement_default_model,..."
+ *           "order.move"    "cvar:cs16movement_duck_pop,cvar:cs16movement_duck_pop_mode,act:slide_tier,..."
  *           "order.visual"  "cvar:cs2u_tracer_enable,...,act:client_detect"
  *           "order.status"  "act:status_full,act:status_plain,act:auth_log,..."
  *           "order.config"  "act:save,act:save_custom,act:reload,act:rollback,act:path,act:menu_reset"
- *           "visible.basic" "local,feel,move,visible,status"
+ *           "visible.basic" "feel,move,local,visual,status"
  *           "perm.config" "root"
  *           "perm.diy"    "root"
  *           "perm.diag"   "root"
@@ -64,7 +63,6 @@ void CS2U_CtxName(int ctx, char[] out, int maxlen)
         case CS2U_CTX_LOCAL:   strcopy(out, maxlen, "local");
         case CS2U_CTX_FEEL:    strcopy(out, maxlen, "feel");
         case CS2U_CTX_MOVE:    strcopy(out, maxlen, "move");
-        case CS2U_CTX_CS16:    strcopy(out, maxlen, "cs16");
         case CS2U_CTX_VISUAL:  strcopy(out, maxlen, "visual");
         case CS2U_CTX_STATUS:  strcopy(out, maxlen, "status");
         case CS2U_CTX_CONFIG:  strcopy(out, maxlen, "config");
@@ -81,7 +79,7 @@ bool CS2U_OrderHas(int ctx, const char[] key)
 }
 
 /* A key that belongs to a DIFFERENT page than the one listing it, where the move
- * is a known one (currently only act:model: movement page -> cs16 page, 1.0.38).
+ * is a known one (an action whose CS2U_ActionCtx names another page).
  *
  * The distinction matters: "unknown item" means the file is wrong and the whole
  * layout must be rejected (fail-closed).  "Known item, wrong page" means the file
@@ -141,12 +139,41 @@ bool CS2U_OrderKeyRetired(const char[] key)
      || StrEqual(key, "act:camera_note", false)
      || StrEqual(key, "act:diag_l4n", false))
         return true;
+    /* player-release trim: the movement self-test row is gone (a player build has
+     * no static self-test surface), so act:diag_move is no longer a known item.
+     * Every deployed menu.cfg still lists it, and "unknown item" means "reject the
+     * whole layout"; drop just that row. */
+    if (StrEqual(key, "act:diag_move", false))
+        return true;
+    /* 1.0.74 (player-release): the cs1.6 model page is gone from the menu.  Every
+     * deployed menu.cfg still lists its rows (act:model / act:cs16_weapons and the
+     * model knobs), and "unknown item" means "reject the whole layout".  Drop each
+     * retired row with one MENU-CFG-MIGRATE line instead; the duck-pop knobs are
+     * NOT listed here -- they moved to the cs2 page and are still valid keys. */
+    if (StrEqual(key, "act:model", false) || StrEqual(key, "act:cs16_weapons", false))
+        return true;
+    if (StrEqual(key, "cvar:cs16movement_engine_cap", false)
+     || StrEqual(key, "cvar:cs16movement_jump_buffer", false)
+     || StrEqual(key, "cvar:cs16movement_accelerate", false)
+     || StrEqual(key, "cvar:cs16movement_airaccelerate", false)
+     || StrEqual(key, "cvar:cs16movement_aircap", false)
+     || StrEqual(key, "cvar:cs16movement_friction", false)
+     || StrEqual(key, "cvar:cs16movement_stopspeed", false)
+     || StrEqual(key, "cvar:cs16movement_maxvelocity", false)
+     || StrEqual(key, "cvar:cs16movement_jumpspeed", false)
+     || StrEqual(key, "cvar:cs16movement_duckmult", false)
+     || StrEqual(key, "cvar:cs16movement_weapons_enable", false)
+     || StrEqual(key, "cvar:cs16movement_edgefriction", false)
+     || StrEqual(key, "cvar:cs16movement_duck_slide", false)
+     || StrEqual(key, "cvar:cs16movement_duck_air", false)
+     || StrEqual(key, "cvar:cs16movement_air_duck", false))
+        return true;
     return false;
 }
 
 /* 1.0.50a (docs\65 §十.3): "the entry must sit under its switch" has to hold for an
- * UPGRADED server too, and those already carry act:weapon_speeds / act:cs16_weapons --
- * from 1.0.11 they were appended at the END of the page, so "insert when missing" never
+ * UPGRADED server too, and those already carry act:weapon_speeds --
+ * from 1.0.11 it was appended at the END of the page, so "insert when missing" never
  * fires and the row stays where it was.  This MOVES an existing key under its anchor
  * instead, and says so once.  Without it the placement only worked on a fresh install. */
 void CS2U_OrderEnsureAfter(int ctx, const char[] afterKey, const char[] key)
@@ -221,12 +248,11 @@ void CS2U_OrderInsertAfter(int ctx, const char[] afterKey, const char[] key)
 
 bool CS2U_OrderPush(int ctx, const char[] key)
 {
-    /* A silent drop here is exactly how the cs1.6 model row disappeared
-     * (docs\38 §8): 26 stored keys + 14 appended managed parameters hit the old
-     * cap of 40, and the next push -- act:model -- returned false with nobody
-     * looking.  Capacity is now 64 (g_sOrder is 7x64x48 = 21.5 KB) and an
-     * overflow is loud, so the next time a parameter group grows the operator
-     * sees MENU-ORDER-FULL instead of a missing row. */
+    /* A silent drop here is exactly how a row once disappeared (docs\38 §8): the
+     * stored keys plus appended managed parameters hit the old cap of 40, and the
+     * next push returned false with nobody looking.  Capacity is now 64 (g_sOrder
+     * is 7x64x48 = 21.5 KB) and an overflow is loud, so the next time a parameter
+     * group grows the operator sees MENU-ORDER-FULL instead of a missing row. */
     if (g_iOrderCount[ctx] >= CS2U_MAX_ORDER)
     {
         CS2U_Log("MENU-ORDER-FULL ctx=%d key=%s (raised CS2U_MAX_ORDER?)", ctx, key);
@@ -263,17 +289,10 @@ int CS2U_ActionCtx(const char[] id)
         return CS2U_CTX_FEEL;
     if (StrEqual(id, "slide_tier"))
         return CS2U_CTX_MOVE;
-    /* 1.0.20: the CS 1.6 model switch.  1.0.38 moved it to its own page: the
-     * row that turns the second movement model on belongs with that model's
-     * knobs, not four pages into the first model's parameter list. */
-    if (StrEqual(id, "model"))
-        return CS2U_CTX_CS16;
+    /* 1.0.74 (player-release): the cs1.6 model page and its weapon-table page are
+     * gone from the menu (act:model / act:cs16_weapons are retired keys now). */
     if (StrEqual(id, "weapon_speeds"))
         return CS2U_CTX_MOVE;
-    /* 1.0.50 (docs\65 §十): the cs1.6 per-weapon table is its own page, entered from
-     * the cs1.6 page -- the cs2 table's entry stays on the movement page. */
-    if (StrEqual(id, "cs16_weapons"))
-        return CS2U_CTX_CS16;
     /* 1.0.12: the tick-environment page hangs off movement.  It is code-owned
      * like weapon_speeds (no CS2U_CTX_* of its own: the context list is what
      * menu.cfg is allowed to order, and this page has no order). */
@@ -289,7 +308,7 @@ int CS2U_ActionCtx(const char[] id)
         return CS2U_CTX_VISUAL;
     if (StrEqual(id, "status_full") || StrEqual(id, "status_plain")
      || StrEqual(id, "auth_log")
-     || StrEqual(id, "diag_verify") || StrEqual(id, "diag_move")
+     || StrEqual(id, "diag_verify")
      || StrEqual(id, "diag_gamedata") || StrEqual(id, "diag_client"))
         return CS2U_CTX_STATUS;
     if (StrEqual(id, "save")
@@ -332,12 +351,8 @@ void CS2U_MenuCfgDefaults()
     g_bBasicVisible[CS2U_CTX_LOCAL] = true;
     g_bBasicVisible[CS2U_CTX_FEEL] = true;
     g_bBasicVisible[CS2U_CTX_MOVE] = true;
-    /* 1.0.38: yes, in the basic view.  The CS 1.6 model is a per-player choice an
-     * admin applies for a player, not a server-tuning knob, and it was reachable
-     * in one click when it lived on the movement page -- moving it to its own
-     * page must not cost that click.  Row count stays inside one page: local,
-     * feel, move, cs16, visual, status + advanced toggle. */
-    g_bBasicVisible[CS2U_CTX_CS16] = true;
+    /* 1.0.74 (player-release): the cs1.6 model page is gone; the basic view is
+     * feel, move, local, visual, status + advanced toggle. */
     g_bBasicVisible[CS2U_CTX_VISUAL] = true;
     g_bBasicVisible[CS2U_CTX_STATUS] = true;
     g_bBasicVisible[CS2U_CTX_CONFIG] = false;
@@ -382,10 +397,13 @@ void CS2U_MenuCfgDefaults()
         CS2U_PushCvar(CS2U_CTX_FEEL, g_sParamCvar[i]);
     }
 
-    /* move: slide group (highest measured frequency), then injury, then water,
-     * then speed/model, the per-weapon table entry, and environment adaptation.
-     * cs2u_movement_source is represented by the root page's first row
-     * (act:movementsource) and is deliberately not listed a second time here. */
+    /* move (1.0.74 player-release): the duck-pop section comes FIRST on the cs2
+     * movement page, so the small-jump switch is the first thing an admin sees
+     * after opening 移动 · cs2 模型.  Then slide (highest measured frequency),
+     * injury, water, speed. */
+    for (int i = 0; i < g_iParamCount; i++)
+        if (g_iParamGroup[i] == PARAM_GROUP_POP)
+            CS2U_PushCvar(CS2U_CTX_MOVE, g_sParamCvar[i]);
     CS2U_PushAct(CS2U_CTX_MOVE, "slide_tier");
     CS2U_PushCvar(CS2U_CTX_MOVE, "cs2movement_crouch_slide");
     CS2U_PushCvar(CS2U_CTX_MOVE, "cs2movement_crouch_slide_time");
@@ -419,37 +437,6 @@ void CS2U_MenuCfgDefaults()
      * per server" action, not part of a round's tuning. */
     CS2U_PushAct(CS2U_CTX_MOVE, "env_adapt");
 
-    /* 1.0.38: CS 1.6 model -- now its own page (was the tail of the movement
-     * page).  Gate first, then the knobs under their own headers: while the
-     * model is cs2 none of these 13 values does anything, which is exactly what
-     * the page's layer line says when it is not live. */
-    CS2U_PushAct(CS2U_CTX_CS16, "model");
-    /* Group 1: duck pop / jump timing. */
-    CS2U_PushCvar(CS2U_CTX_CS16, "cs16movement_duck_pop");
-    CS2U_PushCvar(CS2U_CTX_CS16, "cs16movement_duck_pop_mode");
-    CS2U_PushCvar(CS2U_CTX_CS16, "cs16movement_jump_buffer");
-    CS2U_PushCvar(CS2U_CTX_CS16, "cs16movement_jumpspeed");
-    /* Group 2: movement tuning. */
-    CS2U_PushCvar(CS2U_CTX_CS16, "cs16movement_accelerate");
-    CS2U_PushCvar(CS2U_CTX_CS16, "cs16movement_airaccelerate");
-    CS2U_PushCvar(CS2U_CTX_CS16, "cs16movement_aircap");
-    CS2U_PushCvar(CS2U_CTX_CS16, "cs16movement_friction");
-    CS2U_PushCvar(CS2U_CTX_CS16, "cs16movement_edgefriction");
-    CS2U_PushCvar(CS2U_CTX_CS16, "cs16movement_stopspeed");
-    CS2U_PushCvar(CS2U_CTX_CS16, "cs16movement_duckmult");
-    CS2U_PushCvar(CS2U_CTX_CS16, "cs16movement_maxvelocity");
-    /* Group 3: weapon table -- its entry directly under the switch. */
-    CS2U_PushCvar(CS2U_CTX_CS16, "cs16movement_weapons_enable");
-    CS2U_PushAct(CS2U_CTX_CS16, "cs16_weapons");
-    /* Group 4: optional model switches. */
-    CS2U_PushCvar(CS2U_CTX_CS16, "cs16movement_duck_slide");
-    CS2U_PushCvar(CS2U_CTX_CS16, "cs16movement_duck_air");
-    CS2U_PushCvar(CS2U_CTX_CS16, "cs16movement_air_duck");
-    /* Group 5: the shared layers, from the same list the append pass uses.  Without
-     * this call the built-in layout -- and the fail-closed fallback, which is just
-     * a call to this function -- would be the one path that still hides them. */
-    CS2U_PushCs16Shared(CS2U_CTX_CS16);
-
     /* visual: tracer parameters, then the client-side camera guide rows. */
     for (int i = 0; i < g_iParamCount; i++)
         if (g_iParamGroup[i] == PARAM_GROUP_VISUAL)
@@ -465,7 +452,6 @@ void CS2U_MenuCfgDefaults()
     CS2U_PushAct(CS2U_CTX_STATUS, "status_plain");
     CS2U_PushAct(CS2U_CTX_STATUS, "auth_log");
     CS2U_PushAct(CS2U_CTX_STATUS, "diag_verify");
-    CS2U_PushAct(CS2U_CTX_STATUS, "diag_move");
     CS2U_PushAct(CS2U_CTX_STATUS, "diag_gamedata");
     CS2U_PushAct(CS2U_CTX_STATUS, "diag_client");
 
@@ -487,14 +473,13 @@ void CS2U_OrderAppendMissing(int ctx)
 {
     bool feelCtx   = (ctx == CS2U_CTX_FEEL);
     bool moveCtx   = (ctx == CS2U_CTX_MOVE);
-    bool cs16Ctx   = (ctx == CS2U_CTX_CS16);
     bool visualCtx = (ctx == CS2U_CTX_VISUAL);
-    /* 1.0.47 (docs\65 section 3.2): slot 1 owns its three switches now, so it is a
+    /* 1.0.47 (docs\65 section 3.2): slot 1 owns its switches now, so it is a
      * normal context here instead of the early return the empty vanilla page used.
      * An upgraded menu.cfg has no order.local at all (its slot-1 key was
      * order.presets), so the built-in default -- acts + switches -- is what renders. */
     bool localCtx  = (ctx == CS2U_CTX_LOCAL);
-    if (!feelCtx && !moveCtx && !cs16Ctx && !visualCtx && !localCtx)
+    if (!feelCtx && !moveCtx && !visualCtx && !localCtx)
         return;
 
     /* cs2u_bmode is represented by act:bmode when that row is present. */
@@ -506,11 +491,11 @@ void CS2U_OrderAppendMissing(int ctx)
         bool belongs;
         if (feelCtx)        belongs = (group == PARAM_GROUP_FEEL);
         else if (visualCtx) belongs = (group == PARAM_GROUP_VISUAL);
-        else if (cs16Ctx)   belongs = (group == PARAM_GROUP_CS16);
         else if (localCtx)  belongs = (group == PARAM_GROUP_LOCAL);
         else                belongs = (group == PARAM_GROUP_MOVE
                                     || group == PARAM_GROUP_INJURY
-                                    || group == PARAM_GROUP_WATER);
+                                    || group == PARAM_GROUP_WATER
+                                    || group == PARAM_GROUP_POP);
         if (!belongs)
             continue;
         if (bmodeIsAction && StrEqual(g_sParamCvar[i], "cs2u_bmode", false))
@@ -554,94 +539,12 @@ void CS2U_OrderAppendMissing(int ctx)
     if (moveCtx && !CS2U_OrderHas(ctx, "act:env_adapt"))
         CS2U_OrderPush(ctx, "act:env_adapt");
 
-    /* Third time (1.0.20), fourth time (1.0.38): the CS 1.6 model row, now on
-     * its own page.  Without this an upgraded server keeps the old menu.cfg and
-     * the model switch is unreachable -- and the page would open empty. */
-    if (cs16Ctx && !CS2U_OrderHas(ctx, "act:model"))
-        CS2U_OrderPush(ctx, "act:model");
-
-    /* Sixth time (1.0.50, docs\65 §十): the cs1.6 weapon table has its own page now.
-     * Same trap as the four above -- deploy keeps an upgraded server's menu.cfg, whose
-     * order.cs16 lists no act:cs16_weapons, so without this the page exists but nothing
-     * can open it.  Appended for the cs16 context only; the cs2 table's entry
-     * (act:weapon_speeds) stays on the movement page. */
-    if (cs16Ctx)
-    {
-        CS2U_OrderEnsureAfter(ctx, "cvar:cs16movement_maxvelocity", "cvar:cs16movement_weapons_enable");
-        CS2U_OrderEnsureAfter(ctx, "cvar:cs16movement_weapons_enable", "act:cs16_weapons");
-        /* 2026-12-15: the six cs16 rows that used to fall out of the append pass at the
-         * end of the page (after the shared layers, with a second Parameters header)
-         * are moved under their real sections. */
-        CS2U_OrderEnsureAfter(ctx, "act:model", "cvar:cs16movement_duck_pop");
-        CS2U_OrderEnsureAfter(ctx, "cvar:cs16movement_duck_pop", "cvar:cs16movement_duck_pop_mode");
-        CS2U_OrderEnsureAfter(ctx, "cvar:cs16movement_duck_pop_mode", "cvar:cs16movement_jump_buffer");
-        CS2U_OrderEnsureAfter(ctx, "cvar:cs16movement_jump_buffer", "cvar:cs16movement_jumpspeed");
-        CS2U_OrderEnsureAfter(ctx, "act:cs16_weapons", "cvar:cs16movement_duck_slide");
-        CS2U_OrderEnsureAfter(ctx, "cvar:cs16movement_duck_slide", "cvar:cs16movement_duck_air");
-        CS2U_OrderEnsureAfter(ctx, "cvar:cs16movement_duck_air", "cvar:cs16movement_air_duck");
-    }
-
-    /* Fifth time (1.0.45, docs\56 phase 3): the SHARED layers.  These are the
-     * values that keep acting while cs16 owns the tick -- they hang off
-     * SetupMove / CheckParameters / Friction / OnConfigsExecuted, none of which
-     * goes through CS2M_OnPlayerRunCmd.  They belong to PARAM_GROUP_MOVE /
-     * _INJURY / _WATER, so the group filter above NEVER appends them for this
-     * context, and an upgraded server (deploy keeps its old menu.cfg) would open
-     * the cs1.6 page without the half of its knobs that works in both models.
-     * docs\57 section 5 recorded that as "behaviour unverified"; reading this
-     * function on 2026-12-11 shows it was simply missing.
-     *
-     * Appended by NAME, and the list is the set the shipped menu.cfg's
-     * order.cs16 carries -- verify pins the two equal, so a new shared key
-     * cannot be added to one without the other.  The crouch-slide keys are
-     * deliberately absent: their path is the per-tick state machine, which does
-     * not run under cs16, so a row here would be a knob that does nothing. */
-    if (cs16Ctx)
-        CS2U_PushCs16Shared(ctx);
-}
-
-/* The 15 SHARED layers the cs1.6 page offers -- ONE list, TWO callers, because both
- * paths lose them otherwise (docs\56 phase 3 put them in the shipped menu.cfg, but
- * only the FILE carried them):
- *   - CS2U_MenuCfgDefaults(): a server with no menu.cfg, and the fail-closed
- *     fallback, which is just a call to that function;
- *   - CS2U_OrderAppendMissing(): an upgraded server whose menu.cfg predates phase 3,
- *     so its order.cs16 lists only act:model + the 13 cs16movement_* knobs.
- * They belong to PARAM_GROUP_MOVE / _INJURY / _WATER, so the group filter in that
- * function never reaches them for this context, and the page quietly loses the half
- * of its knobs that still works under either model.  Named and ordered exactly as
- * the shipped order.cs16 lists them; verify pins the two sets equal, so a key cannot
- * be added to one without the other.
- *
- * The crouch-slide keys are deliberately absent: their path is the per-tick state
- * machine, which does not run while cs16 owns the tick, so a row here would be a
- * knob that does nothing. */
-void CS2U_PushCs16Shared(int ctx)
-{
-    char cs16Shared[15][CS2U_CVAR_LEN] = {
-        "cs2movement_engine_speed",
-        "cs2movement_duck_speed",
-        "cs2movement_lowspeed_sustain",
-        "cs2movement_maxspeed",
-        "cs2movement_base_speed",
-        "cs2movement_apply_global",
-        "cs2movement_injury_enable",
-        "cs2movement_injury_mode",
-        "cs2movement_injury_health",
-        "cs2movement_injury_speed",
-        "cs2movement_injury_base",
-        "cs2movement_injury_temp_health",
-        "cs2movement_injury_adrenaline",
-        "cs2movement_water_enable",
-        "cs2movement_water_slowdown"
-    };
-    for (int i = 0; i < 15; i++)
-    {
-        char key[CS2U_ITEM_KEY_LEN];
-        Format(key, sizeof(key), "cvar:%s", cs16Shared[i]);
-        if (!CS2U_OrderHas(ctx, key))
-            CS2U_OrderPush(ctx, key);
-    }
+    /* 1.0.74 (player-release): an upgraded menu.cfg was written while the duck-pop
+     * knobs lived on the removed cs1.6 page, so its order.move has no key for
+     * them.  The group filter above appends PARAM_GROUP_POP to the cs2 movement
+     * page; this only makes sure they land while the rest of the old layout keeps
+     * its order.  (No cs1.6-page keys are appended any more: its shared cs2 layers
+     * already have rows on the movement page.) */
 }
 
 void CS2U_MenuCfgFallback(const char[] reason)
@@ -696,9 +599,9 @@ bool CS2U_MenuCfgParseOrder(int ctx, const char[] keyName, const char[] raw,
             continue;
         if (!CS2U_ItemKnown(ctx, parts[i]))
         {
-            /* 1.0.38: act:model moved to the cs16 page.  Drop a known-but-moved
-             * key here (it comes back via CS2U_OrderAppendMissing); reject only
-             * what is genuinely unknown.  See CS2U_OrderKeyRelocated. */
+            /* A known-but-moved key is dropped here (a managed parameter comes
+             * back via CS2U_OrderAppendMissing); reject only what is genuinely
+             * unknown.  See CS2U_OrderKeyRelocated. */
             if (CS2U_OrderKeyRelocated(ctx, parts[i]))
             {
                 CS2U_Log("MENU-CFG-MIGRATE %s: item '%s' belongs to another page, moved",
@@ -867,17 +770,6 @@ bool CS2U_MenuCfgLoad(bool initial, char[] msg, int msgLen)
         CS2U_Log("MENU-CONFIG-BOM path=%s (BOM stripped; layout and auth still apply)", path);
 
     int keys = 0;
-    /* menu.cfg schema, read once.  1 = every file shipped up to 1.0.37, i.e.
-     * before the cs16 page existed.  2 = 1.0.38 and later, where visible.basic
-     * is authoritative about every context, cs16 included.  The value is used
-     * below to keep an upgrade from hiding a page that did not exist yet when
-     * the file was written -- the same rule CS2U_OrderAppendMissing applies to
-     * parameters, applied to a page's basic-view visibility. */
-    char schemaRaw[16];
-    kv.Rewind();
-    kv.GetString("schema", schemaRaw, sizeof(schemaRaw), "1");
-    int menuSchema = StringToInt(schemaRaw);
-
     bool haveMenu = kv.JumpToKey("menu");
     if (haveMenu)
     {
@@ -916,15 +808,15 @@ bool CS2U_MenuCfgLoad(bool initial, char[] msg, int msgLen)
             return false;
         }
 
-        char orderKeys[7][24] = {
-            "order.local", "order.feel", "order.move", "order.cs16",
+        char orderKeys[6][24] = {
+            "order.local", "order.feel", "order.move",
             "order.visual", "order.status", "order.config"
         };
-        int orderCtx[7] = {
-            CS2U_CTX_LOCAL, CS2U_CTX_FEEL, CS2U_CTX_MOVE, CS2U_CTX_CS16,
+        int orderCtx[6] = {
+            CS2U_CTX_LOCAL, CS2U_CTX_FEEL, CS2U_CTX_MOVE,
             CS2U_CTX_VISUAL, CS2U_CTX_STATUS, CS2U_CTX_CONFIG
         };
-        for (int i = 0; i < 7; i++)
+        for (int i = 0; i < 6; i++)
         {
             char raw[2048];
             kv.GetString(orderKeys[i], raw, sizeof(raw), CS2U_MENU_CFG_ABSENT);
@@ -938,6 +830,15 @@ bool CS2U_MenuCfgLoad(bool initial, char[] msg, int msgLen)
                 return false;
             }
         }
+
+        /* 1.0.74 (player-release): a menu.cfg written while the cs1.6 page existed
+         * still carries an order.cs16 section.  That page is gone, so the whole
+         * section is a retired item: one MENU-CFG-MIGRATE line, the rest of the
+         * file (order, perms, auth) stays in force, no fallback. */
+        char legacyOrderCs16[8];
+        kv.GetString("order.cs16", legacyOrderCs16, sizeof(legacyOrderCs16), CS2U_MENU_CFG_ABSENT);
+        if (!StrEqual(legacyOrderCs16, CS2U_MENU_CFG_ABSENT))
+            CS2U_Log("MENU-CFG-MIGRATE order.cs16: retired (no cs1.6 page in %s)", CS2U_VERSION);
 
         /* Forward compatibility: an order list that predates a managed
          * parameter still gets a row for it (appended, never reordered). */
@@ -982,7 +883,9 @@ bool CS2U_MenuCfgLoad(bool initial, char[] msg, int msgLen)
                 else if (StrEqual(parts[i], "local", false))   g_bBasicVisible[CS2U_CTX_LOCAL] = true;
                 else if (StrEqual(parts[i], "feel", false))    g_bBasicVisible[CS2U_CTX_FEEL] = true;
                 else if (StrEqual(parts[i], "move", false))    g_bBasicVisible[CS2U_CTX_MOVE] = true;
-                else if (StrEqual(parts[i], "cs16", false))    g_bBasicVisible[CS2U_CTX_CS16] = true;
+                else if (StrEqual(parts[i], "cs16", false))
+                    CS2U_Log("MENU-CFG-MIGRATE visible.basic: item 'cs16' retired (no cs1.6 page in %s)",
+                             CS2U_VERSION);
                 else if (StrEqual(parts[i], "visual", false))  g_bBasicVisible[CS2U_CTX_VISUAL] = true;
                 else if (StrEqual(parts[i], "status", false))  g_bBasicVisible[CS2U_CTX_STATUS] = true;
                 else if (StrEqual(parts[i], "config", false))
@@ -1004,17 +907,6 @@ bool CS2U_MenuCfgLoad(bool initial, char[] msg, int msgLen)
             }
         }
 
-        /* 1.0.38: a file written before the cs16 page existed lists the contexts
-         * it knew about, so "cs16 absent from visible.basic" means "predates the
-         * page", not "the operator wants it hidden".  Leaving the built-in
-         * default alone keeps the model switch one click away on an upgraded
-         * server -- which is exactly the property the move to its own page was
-         * supposed to preserve.  schema 2 files (1.0.38+) are authoritative. */
-        if (menuSchema < 2 && !StrEqual(visible, CS2U_MENU_CFG_ABSENT))
-        {
-            g_bBasicVisible[CS2U_CTX_CS16] = true;
-            CS2U_Log("MENU-CFG-MIGRATE visible.basic schema=%d -> cs16 keeps its default", menuSchema);
-        }
     }
 
     int authKeys = 0;
