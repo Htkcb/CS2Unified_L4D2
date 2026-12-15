@@ -2776,8 +2776,8 @@ bool CS2U_BmodeApply(int mode, char[] msg, int maxlen)
 
     if (!CS2U_ParamSetValue("cs2feel_enable", "1", err, sizeof(err))
      || !CS2U_ParamSetValue("cs2feel_recoil_mode", "1", err, sizeof(err))
-     || !CS2U_ParamSetValue("cs2feel_recoil_view_scale", "1.0", err, sizeof(err))
-     || !CS2U_ParamSetValue("cs2feel_recoil_scale", "1.21", err, sizeof(err))
+     || !CS2U_ParamSetValue("cs2feel_recoil_view_scale", "1.6", err, sizeof(err))
+     || !CS2U_ParamSetValue("cs2feel_recoil_scale", "1.0", err, sizeof(err))
      || !CS2U_ParamSetValue("cs2feel_ballistics_mode", "0", err, sizeof(err))
      || !CS2U_ParamSetValue("cs2feel_ballistics_scale", "0.0", err, sizeof(err))
      || !CS2U_ParamSetValue("cs2feel_ballistics_yaw", "0", err, sizeof(err)))
@@ -2791,7 +2791,7 @@ bool CS2U_BmodeApply(int mode, char[] msg, int maxlen)
         return false;
     }
     CS2U_PublishAimRatio();
-    strcopy(msg, maxlen, "已切到多人模式：服务器 matched（相机 = 弹道）");
+    strcopy(msg, maxlen, "已切到多人模式：服务器 matched（相机 1.60 = 弹道 1.60）");
     return true;
 }
 

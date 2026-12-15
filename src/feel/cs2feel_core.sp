@@ -399,8 +399,8 @@ void CS2F_CreateConVars()
     g_cvRecoilCurveMin = CreateConVar("cs2feel_recoil_curve_min", "2.0",
                  "Camera-curve floor in degrees: rows below it keep the raw write (avoids an early spurious kick).",
                  FCVAR_NOTIFY, true, 0.0, true, 20.0);
-    g_cvRecoilViewScale = CreateConVar("cs2feel_recoil_view_scale", "1.0",
-                 "MOD-3 camera(view) punch scale: 1.0 = neutral (matched default). 0.055x cumulative = experimental only (TV-81: CS2 view punch is a per-shot impulse accumulator; L4D2 visible decals follow this camera).",
+    g_cvRecoilViewScale = CreateConVar("cs2feel_recoil_view_scale", "1.6",
+                 "MOD-3 camera(view) punch scale: 1.0 = neutral; shipped player default 1.6 gives the matched multiplayer camera anchor (pair with ballistics_mode 0 for bullet = camera = 1.6). 0.055x cumulative = experimental only (TV-81: CS2 view punch is a per-shot impulse accumulator; L4D2 visible decals follow this camera).",
                  FCVAR_NOTIFY, true, 0.0, true, 10.0);
     g_cvRecoilWrap = CreateConVar("cs2feel_recoil_wrap", "1",
                  "TR-49 infinite-ammo continuation: 1 (default, MT-14 / TV-100) = fold rows >= cycle back into the measured 64-shot steady cycle; 0 = stop past the measured table (legacy).",
@@ -408,13 +408,13 @@ void CS2F_CreateConVars()
     g_cvBallisticsMode = CreateConVar("cs2feel_ballistics_mode", "0",
                  "MOD-5 mode: 0 = pass-through (default since M-V14 / D-044), 1 = add the CS2 punch sequence to the usercmd aim. WARNING: mode 1 is a SECOND, client-invisible copy of the same sequence -- the punch field already drives the bullet 1:1 (M-V14 measured gain 1.00), so mode 1 puts the hit MOD-5's offset above the visible crosshair (4.3 deg measured in a 12-shot burst).",
                  FCVAR_NOTIFY);
-    g_cvBallisticsScale = CreateConVar("cs2feel_ballistics_scale", "1.0",
-                 "MOD-5 offset as a fraction of the VISIBLE punch (0.5.7-m11): the offset is (this / recoil_scale) * m_vecPunchAngle, applied only while fire is held. For CS2's camera 1.10 / bullet 1.00 structure set this to -0.10 with recoil_scale 1.10 (D-046/D-047); it is NOT the old table-row scale and must NOT be set equal to recoil_scale (that reproduces D-044 at ~2x).", FCVAR_NOTIFY);
+    g_cvBallisticsScale = CreateConVar("cs2feel_ballistics_scale", "0.0",
+                 "MOD-5 offset as a fraction of the VISIBLE punch (0.5.7-m11): default 0.0 = no offset for the matched multiplayer profile; the offset is (this / recoil_scale) * m_vecPunchAngle, applied only while fire is held. For CS2's camera 1.10 / bullet 1.00 structure set this to -0.10 with recoil_scale 1.10 (D-046/D-047); it is NOT the old table-row scale and must NOT be set equal to recoil_scale (that reproduces D-044 at ~2x).", FCVAR_NOTIFY);
     g_cvBallisticsCurve = CreateConVar("cs2feel_ballistics_curve", "1",
                  "Legacy (0.5.7-m11): MOD-5 no longer applies a curve of its own -- it reads the already-curved punch field -- so this cvar is kept only for config compatibility and has no effect on the offset.",
                  FCVAR_NOTIFY);
-    g_cvBallisticsYaw = CreateConVar("cs2feel_ballistics_yaw", "1",
-                 "MOD-5 yaw axis (0 = pitch only; 1 = also yaw; default 1 since TR-49, TV-36 1:1 copyback).", FCVAR_NOTIFY);
+    g_cvBallisticsYaw = CreateConVar("cs2feel_ballistics_yaw", "0",
+                 "MOD-5 yaw axis (0 = pitch only; 1 = also yaw; shipped player default 0 for the matched multiplayer profile; historical TR-49 copyback = 1).", FCVAR_NOTIFY);
     g_cvMoveScale = CreateConVar("cs2feel_move_scale", "1.0",
                  "Movement spread scaling for MOD-4 (reserved; no effect in M3).", FCVAR_NOTIFY);
     g_cvDeterministic = CreateConVar("cs2feel_deterministic", "1",

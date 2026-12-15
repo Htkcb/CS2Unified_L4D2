@@ -1584,7 +1584,7 @@ public MRESReturn CS2M_MoveOnCheckParamsPost(Address pThis)
          * target at the lowest sustainable value (configurable, 0 disables), then
          * never let crouch exceed the standing target (a very low cap must not make
          * crouching faster than running). */
-        float floorSpeed = CS2M_MoveTargetFloat("cs2movement_duck_speed_min", 76.0);
+        float floorSpeed = CS2M_MoveTargetFloat("cs2movement_duck_speed_min", 0.0);
         if (floorSpeed > 0.0 && target < floorSpeed)
             target = floorSpeed;
         if (target > runTarget)

@@ -440,7 +440,7 @@ void CS2U_OnConfigsExecuted()
  * 1.0.24 stopped there, so the value applied here was overwritten a moment
  * later: cs2movement.cfg (an AutoExecConfig of the merged movement module) is
  * executed during level init, i.e. AFTER this call, and it carries the shipped
- * `cs2movement_air_jump_speed 0` / `cs2movement_lowspeed_sustain 0`.  The 0.5 s
+ * `cs2movement_air_jump_speed 0` / `cs2movement_lowspeed_sustain 1`.  The 0.5 s
  * timer above is what used to undo that, and it cannot run on an empty server.
  * 1.0.25 removes the clobber at its source instead (patches/movement_l34 drops
  * the AutoExecConfig registration), so this call is the last writer and needs no

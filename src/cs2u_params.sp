@@ -106,10 +106,10 @@ void CS2U_ParamsInit()
     p = CS2U_ParamAdd("cs2movement_air_jump_speed", "CS2 air speed (opt-in)", PARAM_TYPE_BOOL, PARAM_ACCESS_ADMIN, PARAM_GROUP_MOVE, 0.0, 1.0);
     CS2U_ParamCand(p, "0"); CS2U_ParamCand(p, "1");
 
-    p = CS2U_ParamAdd("cs2movement_lowspeed_sustain", "Low-speed sustain (opt-in)", PARAM_TYPE_BOOL, PARAM_ACCESS_ADMIN, PARAM_GROUP_MOVE, 0.0, 1.0);
+    p = CS2U_ParamAdd("cs2movement_lowspeed_sustain", "Low-speed sustain", PARAM_TYPE_BOOL, PARAM_ACCESS_ADMIN, PARAM_GROUP_MOVE, 0.0, 1.0);
     CS2U_ParamCand(p, "0"); CS2U_ParamCand(p, "1");
 
-    p = CS2U_ParamAdd("cs2movement_crouch_slide", "Crouch slide (opt-in)", PARAM_TYPE_BOOL, PARAM_ACCESS_ADMIN, PARAM_GROUP_MOVE, 0.0, 1.0);
+    p = CS2U_ParamAdd("cs2movement_crouch_slide", "Crouch slide", PARAM_TYPE_BOOL, PARAM_ACCESS_ADMIN, PARAM_GROUP_MOVE, 0.0, 1.0);
     CS2U_ParamCand(p, "0"); CS2U_ParamCand(p, "1");
 
     /* Client half of the slide: writes the REPLICATED survivor_crouch_speed
@@ -537,7 +537,7 @@ void CS2U_ParamLabelZh(int idx, char[] out, int maxlen)
     else if (StrEqual(cvar, "cs2movement_duck_speed"))          strcopy(out, maxlen, "逐人蹲速");
     else if (StrEqual(cvar, "cs2movement_air_jump_speed"))      strcopy(out, maxlen, "CS2 空中速度（可选）");
     else if (StrEqual(cvar, "cs2movement_lowspeed_sustain"))    strcopy(out, maxlen, "低速维持（可选）");
-    else if (StrEqual(cvar, "cs2movement_crouch_slide"))        strcopy(out, maxlen, "蹲下滑行（可选）");
+    else if (StrEqual(cvar, "cs2movement_crouch_slide"))        strcopy(out, maxlen, "蹲下滑行");
     else if (StrEqual(cvar, "cs2movement_crouch_slide_client")) strcopy(out, maxlen, "客户端滑行（全局副作用）");
     else if (StrEqual(cvar, "cs2movement_crouch_slide_time"))   strcopy(out, maxlen, "滑行衰减时间");
     else if (StrEqual(cvar, "cs2movement_crouch_slide_min_speed")) strcopy(out, maxlen, "滑行最低启动速度");
