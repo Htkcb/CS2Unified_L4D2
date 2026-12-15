@@ -9,6 +9,8 @@
 当前为 **游玩版 1.0.86**（`PLAYER-RELEASE-TRIM`），相对开发主线 `main` 裁剪了开发期诊断命令、调试开关、逐帧日志与测量钩子。公开仓库包含可独立构建的源码、工具与发行包；内部开发记录、测试证据与交接文件不在这里。
 
 > [GitHub Releases](https://github.com/Htkcb/CS2Unified_L4D2/releases) · [文档索引](docs/README.md) · [变更记录](CHANGELOG.md) · [PLAYER-RELEASE 裁剪记录](docs/release/PLAYER_RELEASE.md)
+>
+> **版本说明**：旧标签 `v1.0.82` 是保留的历史开发主线快照，**不是玩家版**；玩家版请使用 `v1.0.86-player` Release。详见 [v1.0.82 开发快照标记](docs/release/LEGACY_V1.0.82_DEV_SNAPSHOT.md)。
 
 ---
 

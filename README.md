@@ -9,6 +9,8 @@ A SourceMod plugin suite for **Left 4 Dead 2 on Windows**: CS2-style weapon feel
 This is the **Player Edition 1.0.86** (`PLAYER-RELEASE-TRIM`). Compared with the `main` development line it removes development diagnostics, debug switches, per-tick trace logs and measurement hooks. The public repository holds independently buildable source, tooling and release artifacts; private development notes, runtime captures and handover files are not included.
 
 > [GitHub Releases](https://github.com/Htkcb/CS2Unified_L4D2/releases) · [Documentation](docs/README.md) · [Changelog](CHANGELOG.md) · [PLAYER-RELEASE trim record](docs/release/PLAYER_RELEASE.md)
+>
+> **Version note:** the legacy tag `v1.0.82` is a retained development-line snapshot and **not** a player release. Use the `v1.0.86-player` Release for the Player Edition. See [the v1.0.82 development-snapshot notice](docs/release/LEGACY_V1.0.82_DEV_SNAPSHOT.md).
 
 ---
 

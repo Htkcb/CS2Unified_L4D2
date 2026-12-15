@@ -12,5 +12,6 @@
 | [05_已知限制.md](05_已知限制.md) | 平台、裁剪边界、验证范围与未验证项 |
 | [06_公开镜像与安全.md](06_公开镜像与安全.md) | 公开同步范围、历史审计结论、脱敏与依赖提示 |
 | [release/PLAYER_RELEASE.md](release/PLAYER_RELEASE.md) | **游玩版相对开发主线 `main` 的裁剪记录与版本沿革** |
+| [release/LEGACY_V1.0.82_DEV_SNAPSHOT.md](release/LEGACY_V1.0.82_DEV_SNAPSHOT.md) | 保留的旧标签 `v1.0.82` 标记为开发主线快照（非玩家版） |
 
 项目根目录：[README.zh-CN.md](../README.zh-CN.md) / [README.md](../README.md)；参与方式：[CONTRIBUTING.md](../CONTRIBUTING.md)；安全问题：[SECURITY.md](../SECURITY.md)。
